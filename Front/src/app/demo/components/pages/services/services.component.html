@@ -1,0 +1,273 @@
+<p-toast></p-toast>
+<p-confirmDialog></p-confirmDialog>
+
+<div class="services-page">
+  <div class="page-header card">
+    <div class="header-left">
+      <h2>🏥 Gestion des services et équipes</h2>
+      <p>Structure organisationnelle de l'établissement</p>
+      <div class="quick-stats">
+        <span>{{ stats.nombrePoles || 0 }} pôles • {{ stats.nombreServices || 0 }} services • {{ stats.nombreEquipes || 0 }} équipes</span>
+        <span>• {{ stats.nombreUtilisateurs || 0 }} utilisateurs affectés</span>
+        <span>• {{ stats.nombreInactifs || 0 }} entités inactives</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button pButton type="button" icon="pi pi-plus" label="Nouveau pôle" class="p-button-sm p-button-help" (click)="openPoleDialog()" title="Créer un nouveau pôle" aria-label="Créer un nouveau pôle"></button>
+      <button pButton type="button" icon="pi pi-plus" label="Nouveau service" class="p-button-sm p-button-success" (click)="openServiceDialog()" title="Créer un nouveau service" aria-label="Créer un nouveau service"></button>
+      <button pButton type="button" icon="pi pi-eye" label="Vue" class="p-button-sm p-button-secondary" (click)="toggleView()" title="Changer la vue" aria-label="Changer la vue"></button>
+      <button pButton type="button" icon="pi pi-upload" label="Importer" class="p-button-sm p-button-secondary" (click)="importStructure()" title="Importer la structure" aria-label="Importer la structure"></button>
+      <button pButton type="button" icon="pi pi-download" label="Exporter" class="p-button-sm p-button-secondary" (click)="exportStructure()" title="Exporter la structure" aria-label="Exporter la structure"></button>
+    </div>
+  </div>
+
+  <ng-container *ngIf="!showTableView; else tableView">
+    <div class="content-grid">
+      <div class="left-column card">
+        <div class="filters-row">
+          <span class="p-input-icon-left search-input">
+            <i class="pi pi-search"></i>
+            <input pInputText type="text" [ngModel]="searchTerm" (ngModelChange)="onSearchInput($event)" placeholder="Rechercher un pôle, service ou équipe..." title="Rechercher un pôle, service ou équipe" aria-label="Recherche" />
+          </span>
+
+          <div class="quick-filters">
+            <p-checkbox [(ngModel)]="showInactive" [binary]="true" inputId="showInactive" (onChange)="applyFilters()"></p-checkbox>
+            <label for="showInactive">Inactifs</label>
+
+            <p-checkbox [(ngModel)]="showEffectifs" [binary]="true" inputId="showEffectifs"></p-checkbox>
+            <label for="showEffectifs">Effectifs</label>
+
+            <p-checkbox [(ngModel)]="compactView" [binary]="true" inputId="compactView" (onChange)="applyFilters()"></p-checkbox>
+            <label for="compactView">Compacte</label>
+          </div>
+        </div>
+
+        <div class="tree-container" *ngIf="treeRoot">
+          <div class="root-node">
+            <span class="node-icon">📌</span>
+            <span class="node-label">{{ treeRoot.nom }}</span>
+            <span class="count-badge" *ngIf="showEffectifs">{{ treeRoot.effectif || 0 }}</span>
+          </div>
+
+          <ng-template #treeNode let-node let-level="level">
+            <div class="tree-node"
+                 [class.selected]="selectedNode?.id === node.id"
+                 [class.inactive]="node.statut === EntityStatus.INACTIF"
+                 [style.paddingLeft.px]="(level * 16) + 8">
+
+              <button type="button" class="expand-btn" *ngIf="(node.enfants || []).length > 0" (click)="toggleExpand(node)" [attr.title]="node.expanded ? 'Réduire' : 'Développer'" [attr.aria-label]="node.expanded ? 'Réduire' : 'Développer'">
+                <i class="pi" [ngClass]="node.expanded ? 'pi-chevron-down' : 'pi-chevron-right'"></i>
+              </button>
+              <span class="expand-placeholder" *ngIf="(node.enfants || []).length === 0"></span>
+
+              <span class="node-dot" [style.backgroundColor]="node.couleur || '#94a3b8'"></span>
+
+              <button type="button" class="node-button" (click)="selectNode(node)" [attr.title]="node.nom" [attr.aria-label]="node.nom">
+                {{ node.nom }}
+                <small *ngIf="node.responsable">({{ node.responsable }})</small>
+              </button>
+
+              <span class="count-badge" *ngIf="showEffectifs">{{ getNodeCount(node) }}</span>
+            </div>
+
+            <ng-container *ngIf="node.expanded">
+              <ng-container *ngFor="let child of node.enfants; trackBy: trackByNode">
+                <ng-container *ngTemplateOutlet="treeNode; context: { $implicit: child, level: level + 1 }"></ng-container>
+              </ng-container>
+            </ng-container>
+          </ng-template>
+
+          <ng-container *ngFor="let node of filteredNodes; trackBy: trackByNode">
+            <ng-container *ngTemplateOutlet="treeNode; context: { $implicit: node, level: 1 }"></ng-container>
+          </ng-container>
+        </div>
+      </div>
+
+      <div class="right-column card">
+        <ng-container *ngIf="selectedNode; else emptySelection">
+          <div class="entity-header">
+            <button pButton type="button" icon="pi pi-arrow-left" class="p-button-text p-button-sm" label="Retour" (click)="backToTree()" title="Retour à l'arborescence" aria-label="Retour à l'arborescence"></button>
+            <div class="entity-title">
+              <span class="color-chip" [style.backgroundColor]="selectedNode.couleur || '#94a3b8'"></span>
+              <h3>{{ selectedNode.nom }}</h3>
+              <p-tag [value]="getStatusLabel(selectedNode.statut)" [severity]="getStatusSeverity(selectedNode.statut)"></p-tag>
+            </div>
+            <div class="entity-actions">
+              <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
+                      *ngIf="selectedPole" 
+                      (click)="deletePole(selectedPole)" 
+                      title="Supprimer le pôle" 
+                      aria-label="Supprimer le pôle"></button>
+              <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
+                      *ngIf="selectedService" 
+                      (click)="deleteService(selectedService)" 
+                      title="Supprimer le service" 
+                      aria-label="Supprimer le service"></button>
+              <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
+                      *ngIf="selectedEquipe" 
+                      (click)="deleteEquipe(selectedEquipe)" 
+                      title="Supprimer l'équipe" 
+                      aria-label="Supprimer l'équipe"></button>
+            </div>
+          </div>
+
+          <p-tabView>
+            <p-tabPanel header="Informations">
+              <ng-container *ngIf="selectedPole as pole">
+                <div class="detail-grid">
+                  <div><strong>Code:</strong> {{ pole.code }}</div>
+                  <div><strong>Téléphone:</strong> {{ pole.telephone || '-' }}</div>
+                  <div><strong>Email:</strong> {{ pole.email || '-' }}</div>
+                  <div><strong>Adresse:</strong> {{ pole.adresse || '-' }}</div>
+                  <div><strong>Responsable:</strong> {{ getResponsableName(pole.chefPoleId) }}</div>
+                  <div><strong>Assistant:</strong> {{ getResponsableName(pole.assistantId) }}</div>
+                </div>
+              </ng-container>
+
+              <ng-container *ngIf="selectedService as service">
+                <div class="detail-grid">
+                  <div><strong>Code:</strong> {{ service.code }}</div>
+                  <div><strong>Pôle:</strong> {{ getPoleNameById(service.poleId) }}</div>
+                  <div><strong>Localisation:</strong> {{ service.localisation || '-' }}</div>
+                  <div><strong>Téléphone:</strong> {{ service.telephone || '-' }}</div>
+                  <div><strong>Email:</strong> {{ service.email || '-' }}</div>
+                  <div><strong>Chef:</strong> {{ getResponsableName(service.chefServiceId) }}</div>
+                </div>
+              </ng-container>
+
+              <ng-container *ngIf="selectedEquipe as equipe">
+                <div class="detail-grid">
+                  <div><strong>Code:</strong> {{ equipe.code }}</div>
+                  <div><strong>Service:</strong> {{ getServiceNameById(equipe.serviceId) }}</div>
+                  <div><strong>Type:</strong> {{ equipe.type }}</div>
+                  <div><strong>Chef d'équipe:</strong> {{ getResponsableName(equipe.chefEquipeId) }}</div>
+                </div>
+              </ng-container>
+            </p-tabPanel>
+
+            <p-tabPanel header="Effectifs">
+              <ng-container *ngIf="selectedNode.donnees as data">
+                <div class="kpi-row">
+                  <div class="kpi"><span>Total</span><strong>{{ data.effectif?.total || 0 }}</strong></div>
+                  <div class="kpi"><span>Médecins</span><strong>{{ data.effectif?.medecins || 0 }}</strong></div>
+                  <div class="kpi"><span>Infirmiers</span><strong>{{ data.effectif?.infirmiers || 0 }}</strong></div>
+                  <div class="kpi"><span>Autres</span><strong>{{ data.effectif?.autres || 0 }}</strong></div>
+                </div>
+              </ng-container>
+            </p-tabPanel>
+
+            <p-tabPanel header="Relations">
+              <ng-container *ngIf="selectedPole as pole">
+                <h4>Services du pôle</h4>
+                <ul class="plain-list">
+                  <li *ngFor="let s of pole.services">{{ s.nom }} ({{ s.effectif.total }})</li>
+                </ul>
+              </ng-container>
+              <ng-container *ngIf="selectedService as service">
+                <h4>Équipes du service</h4>
+                <ul class="plain-list">
+                  <li *ngFor="let e of service.equipes">{{ e.nom }} ({{ e.effectif.total }})</li>
+                </ul>
+              </ng-container>
+            </p-tabPanel>
+          </p-tabView>
+        </ng-container>
+
+        <ng-template #emptySelection>
+          <div class="empty-state">
+            <div class="empty-icon">👈</div>
+            <h3>Sélectionnez un élément dans l'arborescence</h3>
+            <p>Choisissez un pôle, un service ou une équipe pour afficher les détails.</p>
+          </div>
+        </ng-template>
+      </div>
+    </div>
+  </ng-container>
+
+  <ng-template #tableView>
+    <div class="card table-wrapper">
+      <p-table [value]="flatRows" responsiveLayout="scroll" [paginator]="true" [rows]="10">
+        <ng-template pTemplate="header">
+          <tr>
+            <th>Niveau</th>
+            <th>Nom</th>
+            <th>Code</th>
+            <th>Parent</th>
+            <th>Responsable</th>
+            <th>Effectifs</th>
+            <th>Statut</th>
+          </tr>
+        </ng-template>
+        <ng-template pTemplate="body" let-row>
+          <tr>
+            <td>{{ row.niveau }}</td>
+            <td>{{ row.nom }}</td>
+            <td>{{ row.code }}</td>
+            <td>{{ row.parent }}</td>
+            <td>{{ row.responsable }}</td>
+            <td>{{ row.effectifs }}</td>
+            <td><p-tag [value]="getStatusLabel(row.statut)" [severity]="getStatusSeverity(row.statut)"></p-tag></td>
+          </tr>
+        </ng-template>
+      </p-table>
+    </div>
+  </ng-template>
+</div>
+
+<p-dialog header="Créer un pôle" [(visible)]="poleDialog" [modal]="true" [style]="{ width: '42rem' }">
+  <form [formGroup]="poleForm" class="dialog-form">
+    <div class="field-grid">
+      <div class="field"><label for="poleNom">Nom</label><input id="poleNom" pInputText formControlName="nom" title="Nom du pôle" placeholder="Nom" /></div>
+      <div class="field"><label for="poleCode">Code</label><input id="poleCode" pInputText formControlName="code" title="Code du pôle" placeholder="Code" /></div>
+      <div class="field full"><label for="poleDescription">Description</label><textarea id="poleDescription" pInputTextarea rows="3" formControlName="description" title="Description du pôle" placeholder="Description"></textarea></div>
+      <div class="field"><label for="poleResponsable">Responsable</label><p-dropdown inputId="poleResponsable" [options]="utilisateursOptions" formControlName="chefPoleId" placeholder="Sélectionner" appendTo="body" title="Responsable du pôle"></p-dropdown></div>
+      <div class="field"><label for="poleAssistant">Assistant</label><p-dropdown inputId="poleAssistant" [options]="utilisateursOptions" formControlName="assistantId" placeholder="Optionnel" appendTo="body" title="Assistant du pôle"></p-dropdown></div>
+    </div>
+  </form>
+  <ng-template pTemplate="footer">
+    <button pButton label="Annuler" class="p-button-text" (click)="poleDialog = false" title="Annuler" aria-label="Annuler"></button>
+    <button pButton label="Enregistrer" (click)="savePole()" title="Enregistrer le pôle" aria-label="Enregistrer le pôle"></button>
+  </ng-template>
+</p-dialog>
+
+<p-dialog header="Créer un service" [(visible)]="serviceDialog" [modal]="true" [style]="{ width: '46rem' }">
+  <form [formGroup]="serviceForm" class="dialog-form">
+    <div class="field-grid">
+      <div class="field"><label for="serviceNom">Nom</label><input id="serviceNom" pInputText formControlName="nom" title="Nom du service" placeholder="Nom" /></div>
+      <div class="field"><label for="serviceCode">Code</label><input id="serviceCode" pInputText formControlName="code" title="Code du service" placeholder="Code" /></div>
+      <div class="field"><label for="servicePole">Pôle</label><p-dropdown inputId="servicePole" [options]="polesOptions" formControlName="poleId" placeholder="Sélectionner" appendTo="body" title="Sélectionner le pôle"></p-dropdown></div>
+      <div class="field"><label for="serviceChef">Chef</label><p-dropdown inputId="serviceChef" [options]="utilisateursOptions" formControlName="chefServiceId" placeholder="Sélectionner" appendTo="body" title="Sélectionner le chef"></p-dropdown></div>
+      <div class="field full"><label for="serviceDescription">Description</label><textarea id="serviceDescription" pInputTextarea rows="3" formControlName="description" title="Description du service" placeholder="Description"></textarea></div>
+      <div class="field"><label for="serviceLocalisation">Localisation</label><input id="serviceLocalisation" pInputText formControlName="localisation" title="Localisation du service" placeholder="Localisation" /></div>
+      <div class="field"><label for="serviceEmail">Email</label><input id="serviceEmail" pInputText formControlName="email" title="Email du service" placeholder="Email" /></div>
+      <div class="field"><label for="serviceTelephone">Téléphone</label><input id="serviceTelephone" pInputText formControlName="telephone" title="Téléphone du service" placeholder="Téléphone" /></div>
+      <div class="field"><label for="serviceEffectifMin">Effectif minimum</label><input id="serviceEffectifMin" pInputText formControlName="effectifMinimum" title="Effectif minimum" placeholder="Effectif minimum" /></div>
+      <div class="field checks">
+        <p-checkbox formControlName="est24h" [binary]="true" inputId="est24h"></p-checkbox><label for="est24h">24h/24</label>
+        <p-checkbox formControlName="estUrgence" [binary]="true" inputId="estUrg"></p-checkbox><label for="estUrg">Urgence</label>
+      </div>
+    </div>
+  </form>
+  <ng-template pTemplate="footer">
+    <button pButton label="Annuler" class="p-button-text" (click)="serviceDialog = false" title="Annuler" aria-label="Annuler"></button>
+    <button pButton label="Enregistrer" (click)="saveService()" title="Enregistrer le service" aria-label="Enregistrer le service"></button>
+  </ng-template>
+</p-dialog>
+
+<p-dialog header="Créer une équipe" [(visible)]="equipeDialog" [modal]="true" [style]="{ width: '42rem' }">
+  <form [formGroup]="equipeForm" class="dialog-form">
+    <div class="field-grid">
+      <div class="field"><label for="equipeNom">Nom</label><input id="equipeNom" pInputText formControlName="nom" title="Nom de l'équipe" placeholder="Nom" /></div>
+      <div class="field"><label for="equipeCode">Code</label><input id="equipeCode" pInputText formControlName="code" title="Code de l'équipe" placeholder="Code" /></div>
+      <div class="field"><label for="equipeService">Service</label><p-dropdown inputId="equipeService" [options]="servicesOptions" formControlName="serviceId" placeholder="Sélectionner" appendTo="body" title="Sélectionner le service"></p-dropdown></div>
+      <div class="field"><label for="equipeChef">Chef d'équipe</label><p-dropdown inputId="equipeChef" [options]="utilisateursOptions" formControlName="chefEquipeId" placeholder="Sélectionner" appendTo="body" title="Sélectionner le chef d'équipe"></p-dropdown></div>
+      <div class="field"><label for="equipeType">Type</label><p-dropdown inputId="equipeType" [options]="[{label:'Jour', value: EquipeType.JOUR}, {label:'Nuit', value: EquipeType.NUIT}, {label:'Mixte', value: EquipeType.MIXTE}, {label:'Rotation', value: EquipeType.ROTATION}]" formControlName="type" appendTo="body" title="Type d'équipe"></p-dropdown></div>
+      <div class="field full"><label for="equipeDescription">Description</label><textarea id="equipeDescription" pInputTextarea rows="3" formControlName="description" title="Description de l'équipe" placeholder="Description"></textarea></div>
+    </div>
+  </form>
+  <ng-template pTemplate="footer">
+    <button pButton label="Annuler" class="p-button-text" (click)="equipeDialog = false" title="Annuler" aria-label="Annuler"></button>
+    <button pButton label="Enregistrer" (click)="saveEquipe()" title="Enregistrer l'équipe" aria-label="Enregistrer l'équipe"></button>
+  </ng-template>
+</p-dialog>

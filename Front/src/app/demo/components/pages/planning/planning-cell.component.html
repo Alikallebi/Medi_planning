@@ -1,0 +1,32 @@
+<div
+    class="planning-cell"
+    [class.selected-cell]="selected"
+    [class.cell-conflict]="hasConflict"
+    [class.cell-leave]="isVacation"
+    [class.cell-rest]="isRestDay"
+    [title]="cellTitle"
+    appDropZone
+    [dropData]="dropData"
+    [dropValidator]="dropValidator"
+    (dropped)="dropped.emit($event)"
+    (click)="onClickCell()"
+    (contextmenu)="onContextMenu($event)"
+    (mousedown)="onSelectionStart()"
+    (mouseenter)="onSelectionEnter()"
+    (mouseup)="onSelectionEnd()">
+    <div *ngIf="assignment" class="assignment-card" [ngClass]="['shift-' + assignment.shiftType, hasConflict ? 'shift-conflict' : '']" appDragDrop [dragData]="toDragItem()">
+        <span class="shift-line" [title]="assignment.posteLabel || compactLine">{{ compactLine }}</span>
+        <i *ngIf="hasConflict" class="pi pi-exclamation-triangle"></i>
+        <span *ngIf="isVacation" class="emoji">🏖️</span>
+    </div>
+
+    <div *ngIf="!assignment" class="empty-drop-zone">
+        <span *ngIf="isVacation" class="emoji">🏖️</span>
+        <span *ngIf="isRestDay && !isVacation" class="emoji">😴</span>
+        <span *ngIf="!isVacation && !isRestDay">Glisser ici</span>
+    </div>
+
+    <div class="cell-warning" *ngIf="hasConflict">
+        ⚠️
+    </div>
+</div>

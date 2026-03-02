@@ -1,0 +1,16 @@
+.med-layout-shell {
+    min-height: 100vh;
+    background: #f8fafc;
+}
+
+.med-layout-body {
+    display: flex;
+    padding-top: 70px;
+    min-height: 100vh;
+}
+
+.med-layout-main {
+    flex: 1;
+    min-width: 0;
+    overflow-x: hidden;
+}

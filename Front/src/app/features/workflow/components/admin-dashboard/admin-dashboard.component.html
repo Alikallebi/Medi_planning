@@ -1,0 +1,50 @@
+<section class="admin-dashboard-page">
+    <header class="dashboard-header">
+        <h2>📊 DASHBOARD WORKFLOW - SUPER ADMIN</h2>
+        <div class="dashboard-actions">
+            <a routerLink="/workflow/audit-trail" class="btn btn-audit">📋 Voir l'audit trail complet</a>
+            <button type="button" class="btn refresh" [disabled]="isRefreshing" (click)="refresh()">
+                {{ isRefreshing ? 'Actualisation...' : 'Actualiser' }}
+            </button>
+        </div>
+    </header>
+
+    <div class="state loading" *ngIf="isLoading">
+        <div class="skeleton card" *ngFor="let item of [1,2,3,4,5]"></div>
+    </div>
+
+    <div class="state error" *ngIf="!isLoading && hasError">
+        <p>{{ errorMessage }}</p>
+        <button type="button" class="btn" (click)="retry()">Réessayer</button>
+    </div>
+
+    <ng-container *ngIf="!isLoading && !hasError && stats">
+        <section class="panel">
+            <app-kpi-cards [stats]="stats"></app-kpi-cards>
+        </section>
+
+        <section class="panel">
+            <h3>📈 ÉVOLUTION DES VALIDATIONS</h3>
+            <app-workflow-charts [stats]="stats"></app-workflow-charts>
+        </section>
+
+        <section class="panel">
+            <h3>⚠️ PLANNINGS BLOQUÉS / EN RETARD</h3>
+            <app-blocked-plannings
+                [plannings]="blockedPlannings"
+                (relancer)="onRelancer($event)"
+                (reaffecter)="onReaffecter($event)"
+                (validerDOffice)="onValiderDOffice($event)"
+            ></app-blocked-plannings>
+        </section>
+
+        <section class="panel">
+            <h3>👥 PERFORMANCE DES VALIDATEURS</h3>
+            <app-validator-performance [items]="validatorPerformance"></app-validator-performance>
+        </section>
+
+        <footer class="last-update">
+            Dernière mise à jour : {{ lastUpdated | date:'dd/MM/yyyy HH:mm' }}
+        </footer>
+    </ng-container>
+</section>

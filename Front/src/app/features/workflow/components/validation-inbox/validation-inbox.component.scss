@@ -1,0 +1,153 @@
+.workflow-inbox-page {
+    background: #f8fafc;
+    min-height: 100%;
+    padding: 1rem;
+}
+
+.inbox-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 1rem;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    margin-bottom: 1rem;
+}
+
+.inbox-header h1 {
+    margin: 0;
+    font-size: 1.2rem;
+    color: #0f172a;
+}
+
+.inbox-header p {
+    margin: 0.25rem 0;
+    color: #334155;
+}
+
+.filters-panel {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 280px;
+}
+
+.header-right {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.header-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.btn-admin,
+.btn-refresh {
+    border: 0;
+    border-radius: 8px;
+    padding: 0.45rem 0.75rem;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.btn-admin {
+    background: #0f172a;
+    color: #fff;
+}
+
+.btn-refresh {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+.filters-panel input,
+.filters-panel select {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 0.45rem 0.55rem;
+    font-size: 0.88rem;
+}
+
+.section-block {
+    margin-top: 1rem;
+}
+
+.section-block h2 {
+    margin: 0 0 0.6rem 0;
+    color: #0f172a;
+    font-size: 1rem;
+}
+
+.final-section h2 {
+    color: #6d28d9;
+}
+
+.cards-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+    .cards-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1200px) {
+    .cards-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 0.75rem;
+}
+
+.skeleton-card {
+    height: 180px;
+    border-radius: 12px;
+    background: linear-gradient(90deg, #e2e8f0, #f1f5f9, #e2e8f0);
+    background-size: 200% 100%;
+    animation: skeleton 1.2s infinite;
+}
+
+@keyframes skeleton {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+}
+
+.empty-state,
+.error-state {
+    background: #ffffff;
+    border-radius: 10px;
+    border: 1px dashed #cbd5e1;
+    padding: 1rem;
+    color: #334155;
+}
+
+.error-state button,
+.info-banner button {
+    margin-top: 0.5rem;
+    border: 0;
+    border-radius: 8px;
+    padding: 0.4rem 0.7rem;
+    background: #3b82f6;
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.info-banner {
+    background: #fff7ed;
+    border: 1px solid #fdba74;
+    color: #9a3412;
+    border-radius: 8px;
+    padding: 0.7rem;
+    margin-bottom: 0.8rem;
+}

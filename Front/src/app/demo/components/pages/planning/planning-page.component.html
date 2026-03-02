@@ -1,0 +1,240 @@
+<div class="planning-page">
+   
+
+    <section class="service-selector-section">
+        <div *ngIf="canAccessServiceDropdown()">
+            <label for="planning-service-select">Voir le planning de</label>
+            <select
+                id="planning-service-select"
+                class="service-select-control"
+                [ngModel]="currentService?.id"
+                (ngModelChange)="onServiceChanged($event)">
+                <option *ngFor="let service of availableServices" [value]="service.id">
+                    {{ service.name }}
+                </option>
+            </select>
+        </div>
+        <div *ngIf="!canAccessServiceDropdown()" class="service-static-label">
+            Planning de: {{ getConnectedUserService() }}
+        </div>
+
+        <div class="period-tabs">
+            <button type="button" [class.active]="periodMode === 'semaine'" (click)="onPeriodModeChanged('semaine')">Semaine</button>
+            <button type="button" [class.active]="periodMode === 'mois'" (click)="onPeriodModeChanged('mois')">Mois</button>
+            <button type="button" [class.active]="periodMode === 'personnalisee'" (click)="onPeriodModeChanged('personnalisee')">Période personnalisée</button>
+        </div>
+
+        <div class="period-controls" *ngIf="periodMode === 'semaine'">
+            <input type="date" title="Date de début de semaine" aria-label="Date de début de semaine" [(ngModel)]="periodStartInput" />
+        </div>
+        <div class="period-controls" *ngIf="periodMode === 'mois'">
+            <input type="date" title="Date de référence du mois" aria-label="Date de référence du mois" [(ngModel)]="monthInput" />
+        </div>
+        <div class="period-controls" *ngIf="periodMode === 'personnalisee'">
+            <input type="date" title="Début période personnalisée" aria-label="Début période personnalisée" [(ngModel)]="customStartInput" />
+            <input type="date" title="Fin période personnalisée" aria-label="Fin période personnalisée" [(ngModel)]="customEndInput" />
+        </div>
+
+        <button type="button" class="action-btn" (click)="applyPeriod()">Charger / Générer la grille</button>
+    </section>
+
+    <section class="filters-section">
+        <select title="Filtrer profils" aria-label="Filtrer profils" [ngModel]="currentFilter" (ngModelChange)="onFilterChanged($event)">
+            <option value="all">Tous les profils</option>
+            <option value="medecin">Médecins</option>
+            <option value="infirmier">Infirmiers</option>
+            <option value="vacant">Vacants</option>
+        </select>
+
+        <select title="Filtrer équipes" aria-label="Filtrer équipes" [(ngModel)]="selectedTeam">
+            <option value="all">Toutes les équipes</option>
+            <option *ngFor="let team of teamOptions" [value]="team">{{ team }}</option>
+        </select>
+
+        <input
+            type="text"
+            placeholder="Recherche membre"
+            [ngModel]="memberSearch"
+            (ngModelChange)="onMemberSearchChanged($event)" />
+
+        <select title="Filtrer type de poste" aria-label="Filtrer type de poste" [(ngModel)]="selectedPosteType">
+            <option value="all">Tous types de poste</option>
+            <option value="jour">Jour</option>
+            <option value="nuit">Nuit</option>
+            <option value="garde">Garde</option>
+            <option value="astreinte">Astreinte</option>
+            <option value="conges">Congés</option>
+            <option value="formation">Formation</option>
+        </select>
+
+        <label class="check-inline">
+            <input type="checkbox" [(ngModel)]="showMembersOnLeave" />
+            Afficher les membres en congé
+        </label>
+
+        <button type="button" class="reset-btn" (click)="resetAdvancedFilters()">Réinitialiser</button>
+    </section>
+
+    <app-planning-toolbar
+        [weekLabel]="weekLabel"
+        [currentView]="currentView"
+        [currentFilter]="currentFilter"
+        [loading]="loading"
+        (previousWeek)="previousWeek()"
+        (nextWeek)="nextWeek()"
+        (goToday)="goToday()"
+        (viewChanged)="onViewChanged($event)"
+        (filterChanged)="onFilterChanged($event)"
+        (exportPlanning)="export($event)"
+        (validatePlanning)="validatePlanning()">
+    </app-planning-toolbar>
+
+    <section class="actions-section">
+        <button type="button" class="action-btn" (click)="saveDraft()">Sauvegarder brouillon</button>
+        <button type="button" class="action-btn" (click)="submitForValidation()">Soumettre pour validation</button>
+        <button type="button" class="action-btn" (click)="openVersionHistory()">Historique des versions</button>
+        <button type="button" class="action-btn" (click)="export('pdf')">Exporter PDF</button>
+        <button type="button" class="action-btn" (click)="export('excel')">Exporter Excel</button>
+
+        <span class="version-chip">{{ currentVersion }}</span>
+        <span class="version-meta">Dernière modification: {{ currentVersionDateLabel }}</span>
+
+        <label class="check-inline">
+            <input type="checkbox" [(ngModel)]="selectionMode" />
+            Sélection multiple
+        </label>
+        <button type="button" class="reset-btn" [disabled]="selectedCellsCount === 0" (click)="clearSelection()">Vider sélection</button>
+    </section>
+
+    <div class="fallback-banner" *ngIf="servicesFallbackActive || postesFallbackActive">
+        <span *ngIf="servicesFallbackActive">Services: mode local</span>
+        <span *ngIf="servicesFallbackActive && postesFallbackActive">•</span>
+        <span *ngIf="postesFallbackActive">Postes: mode local</span>
+        <small>Vérifie que l’API backend est démarrée sur http://localhost:5239</small>
+    </div>
+
+    <div class="planning-layout">
+        <app-personnel-list
+            [personnel]="filteredPersonnel"
+            [postes]="filteredPostesCatalog"
+            [assignments]="planningData?.assignments || []"
+            [selectedCellsCount]="selectedCellsCount"
+            (searchChanged)="onMemberSearchChanged($event)"
+            (applyPosteToSelection)="applyPosteToSelectedCells($event)"
+            (posteSelectionChanged)="onPosteSelectionChanged($event)">
+        </app-personnel-list>
+
+        <main class="planning-main">
+            <div class="loading-skeleton" *ngIf="loading && !planningData">
+                <div class="bar" *ngFor="let item of [1,2,3,4,5,6]"></div>
+            </div>
+
+            <app-weekly-planning
+                *ngIf="planningData"
+                [personnel]="filteredPersonnel"
+                [assignments]="visibleAssignments"
+                [weekDays]="weekDays"
+                [dayDates]="dayDates"
+                [conflicts]="visibleConflicts"
+                [dropValidator]="validateDrop"
+                [selectedCellKeys]="selectedCellKeys"
+                (cellDropped)="onCellDropped($event)"
+                (cellClicked)="onCellClicked($event)"
+                (cellContextMenu)="onCellContextMenu($event)"
+                (selectionStart)="onSelectionStart($event)"
+                (selectionEnter)="onSelectionEnter($event)"
+                (selectionEnd)="onSelectionEnd()">
+            </app-weekly-planning>
+        </main>
+
+        <app-rules-panel
+            [rules]="planningData?.rules || []"
+            [conflicts]="planningData?.conflicts || []"
+            [stats]="stats"
+            (resolveConflict)="resolveConflict($event)">
+        </app-rules-panel>
+    </div>
+
+    <section class="status-bar">
+        <span>Total affectations: <strong>{{ totalAssignments }}</strong></span>
+        <span>Postes non pourvus: <strong>{{ unfilledPosts }}</strong></span>
+        <span>Conflits: <strong>{{ planningData?.conflicts?.length || 0 }}</strong></span>
+        <span>% complétude: <strong>{{ completionRate }}%</strong></span>
+        <span>Dernière sauvegarde: <strong>{{ lastSavedAt ? (lastSavedAt | date:'dd/MM/yyyy HH:mm:ss') : '-' }}</strong></span>
+    </section>
+
+    <section class="overview-section">
+        <h3>Planning en base (overview)</h3>
+        <div *ngIf="loadingOverview" class="overview-loading">Chargement...</div>
+        <div *ngIf="!loadingOverview && planningOverviewRows.length === 0" class="overview-empty">Aucune ligne trouvée pour ce service et cette période.</div>
+        <div *ngIf="!loadingOverview && planningOverviewRows.length > 0" class="overview-table-wrap">
+            <table class="overview-table">
+                <thead>
+                    <tr>
+                        <th>Planning</th>
+                        <th>Service</th>
+                        <th>Semaine</th>
+                        <th>Personnel</th>
+                        <th>Jour</th>
+                        <th>Shift</th>
+                        <th>Poste</th>
+                        <th>Horaire</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr *ngFor="let row of planningOverviewRows">
+                        <td>{{ row.planningId }}</td>
+                        <td>{{ row.serviceName }}</td>
+                        <td>{{ row.weekStart | date:'yyyy-MM-dd' }} → {{ row.weekEnd | date:'yyyy-MM-dd' }}</td>
+                        <td>{{ row.personnelId || '-' }}</td>
+                        <td>{{ row.dayIndex !== null && row.dayIndex !== undefined ? (row.dayIndex + 1) : '-' }}</td>
+                        <td>{{ row.shiftType || '-' }}</td>
+                        <td>{{ row.posteLabel || row.posteId || '-' }}</td>
+                        <td>{{ (row.startTime || '-') + ' - ' + (row.endTime || '-') }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div
+        class="cell-context-menu"
+        *ngIf="contextMenuVisible"
+        [style.left.px]="contextMenuX"
+        [style.top.px]="contextMenuY"
+        (click)="$event.stopPropagation()">
+        <button type="button" (click)="editContextAssignment()">Modifier</button>
+        <button type="button" (click)="clearContextAssignment()">Effacer</button>
+    </div>
+
+    <div class="modal-backdrop" *ngIf="assignmentDialogOpen" (click)="closeAssignmentDialog()">
+        <div class="modal-card" (click)="$event.stopPropagation()">
+            <h3>Affecter un poste</h3>
+            <select title="Sélection de poste" aria-label="Sélection de poste" [(ngModel)]="assignmentDialogPosteId">
+                <option value="">Sélectionner un poste</option>
+                <option *ngFor="let poste of filteredPostesCatalog" [value]="poste.id">
+                    {{ poste.nom }} • {{ poste.heureDebut }} - {{ poste.heureFin }}
+                </option>
+            </select>
+            <div class="modal-actions">
+                <button type="button" class="reset-btn" (click)="closeAssignmentDialog()">Annuler</button>
+                <button type="button" class="action-btn" [disabled]="!assignmentDialogPosteId" (click)="applyDialogAssignment()">Affecter</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-stack">
+        <article class="toast" *ngFor="let toast of toasts; trackBy: trackByToast" [class]="'toast ' + toast.severity">
+            <span>{{ toast.message }}</span>
+            <button type="button" (click)="dismissToast(toast.id)">×</button>
+        </article>
+    </div>
+
+    <div
+        *ngIf="selectedPosteForQuickFill"
+        class="cursor-poste-preview"
+        [style.left.px]="cursorPreviewX"
+        [style.top.px]="cursorPreviewY">
+        {{ selectedPosteForQuickFill.nom }} • {{ selectedPosteForQuickFill.heureDebut }}-{{ selectedPosteForQuickFill.heureFin }}
+    </div>
+</div>

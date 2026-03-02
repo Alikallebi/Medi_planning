@@ -1,0 +1,130 @@
+.rules-panel {
+    width: 260px;
+    background: #fff;
+    border-left: 1px solid #e2e8f0;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+}
+
+h4 {
+    margin: 0 0 8px;
+    font-size: 0.95rem;
+}
+
+.rules-list,
+.legend-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rules-list li {
+    display: flex;
+    gap: 8px;
+    font-size: 0.82rem;
+}
+
+.rules-list p {
+    margin: 0;
+    color: #64748b;
+}
+
+.ok {
+    color: #22c55e;
+}
+
+.ko {
+    color: #ef4444;
+}
+
+.badge {
+    background: #f1f5f9;
+    border-radius: 10px;
+    font-size: 0.72rem;
+    padding: 1px 7px;
+}
+
+.conflict-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.conflict-item {
+    border: 1px solid #fed7aa;
+    background: #fff7ed;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+.conflict-item.critical {
+    border-color: #fecaca;
+    background: #fef2f2;
+}
+
+.conflict-item p {
+    margin: 0 0 6px;
+    font-size: 0.8rem;
+}
+
+.conflict-item small {
+    display: block;
+    color: #64748b;
+    margin-bottom: 6px;
+    font-size: 0.72rem;
+}
+
+.conflict-item button {
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #fff;
+    padding: 4px 8px;
+    font-size: 0.75rem;
+}
+
+.empty {
+    margin: 0;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
+.stat {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+.stat span {
+    display: block;
+    font-weight: 700;
+}
+
+.stat small {
+    color: #64748b;
+}
+
+.legend {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    display: inline-block;
+    margin-right: 5px;
+}
+
+.legend.jour { background: #dbeafe; }
+.legend.nuit { background: #1e293b; }
+.legend.garde { background: #ffedd5; }
+.legend.astreinte { background: #fef9c3; }
+.legend.conflit { background: #fee2e2; }

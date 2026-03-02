@@ -1,0 +1,148 @@
+<section class="validation-detail-page">
+    <button type="button" class="back-link" (click)="retourInbox()">◀ Retour aux validations en attente</button>
+
+    <div class="state-card loading" *ngIf="isLoading">
+        <div class="skeleton title"></div>
+        <div class="skeleton line" *ngFor="let item of [1, 2, 3, 4, 5, 6]"></div>
+    </div>
+
+    <div class="state-card error" *ngIf="!isLoading && hasError">
+        <h3>Erreur de chargement</h3>
+        <p>{{ errorMessage }}</p>
+        <button type="button" class="btn btn-retry" (click)="retryLoad()">Réessayer</button>
+    </div>
+
+    <ng-container *ngIf="!isLoading && !hasError && planning && validationStatus">
+        <header class="page-header">
+            <h2>📅 {{ planningTitle }}</h2>
+        </header>
+
+        <section class="panel">
+            <h3>INFORMATIONS GÉNÉRALES</h3>
+            <div class="panel-content info-grid">
+                <p>Créé par : <strong>{{ createdByLabel }}</strong> le {{ createdAtLabel }}</p>
+                <p>Service : <strong>{{ planning.serviceName }}</strong></p>
+                <p>Version : <strong>v{{ planning.lockVersion || 1 }}</strong></p>
+                <p>Statut : <strong>{{ statusLabel }}</strong></p>
+                <p>Dernière action : <strong>{{ derniereActionLabel }}</strong></p>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>PROGRESSION DU WORKFLOW</h3>
+            <div class="panel-content progression-row">
+                <ng-container *ngFor="let etape of etapes">
+                    <span
+                        class="step-badge"
+                        [ngClass]="{
+                            done: etape.order < etapeActuelle,
+                            current: etape.order === etapeActuelle,
+                            future: etape.order > etapeActuelle
+                        }"
+                    >
+                        Étape {{ etape.order }} · {{ etape.label }}
+                    </span>
+                </ng-container>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>APERÇU DU PLANNING</h3>
+            <div class="panel-content">
+                <app-planning-preview
+                    [planning]="planning"
+                    (openPlanning)="ouvrirPlanningComplet()"
+                    (exportPdf)="exporterPdf()"
+                ></app-planning-preview>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>HISTORIQUE DES VALIDATIONS</h3>
+            <div class="panel-content">
+                <app-validation-timeline
+                    [historique]="historique"
+                    [etapes]="etapes"
+                    [etapeActuelle]="etapeActuelle"
+                ></app-validation-timeline>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>💬 COMMENTAIRES</h3>
+            <div class="panel-content">
+                <app-comment-section
+                    [comments]="comments"
+                    [attachments]="attachments"
+                    [isLoading]="isCommentsLoading"
+                    [hasError]="commentsHasError"
+                    [errorMessage]="commentsErrorMessage"
+                    [isSubmitting]="isCommentSubmitting"
+                    (retry)="onRetryComments()"
+                    (submitComment)="onSubmitComment($event)"
+                ></app-comment-section>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>📎 PIÈCES JOINTES</h3>
+            <div class="panel-content">
+                <app-attachment-list
+                    [attachments]="attachments"
+                    [isLoading]="isAttachmentsLoading"
+                    [hasError]="attachmentsHasError"
+                    [errorMessage]="attachmentsErrorMessage"
+                    [isUploading]="isAttachmentUploading"
+                    (retry)="onRetryAttachments()"
+                    (uploadFiles)="onUploadFiles($event)"
+                    (removeAttachment)="onRemoveAttachment($event)"
+                ></app-attachment-list>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>ZONE D'ACTION</h3>
+            <div class="panel-content action-zone">
+                <label for="workflow-comment">Commentaire</label>
+                <textarea
+                    id="workflow-comment"
+                    rows="3"
+                    [(ngModel)]="actionComment"
+                    [disabled]="isActionLoading || !canAct"
+                    placeholder="Ajouter un commentaire complémentaire..."
+                ></textarea>
+
+                <div class="action-buttons">
+                    <button type="button" class="btn btn-reject" [disabled]="!canAct || isActionLoading" (click)="ouvrirModalRejet()">✗ Rejeter</button>
+                    <button type="button" class="btn btn-modif" [disabled]="!canAct || isActionLoading" (click)="ouvrirModalDemandeModification()">✏️ Demander modif</button>
+                    <button type="button" class="btn btn-approve" [disabled]="!canAct || isActionLoading" (click)="ouvrirModalApprobation()">✓ Approuver</button>
+                </div>
+            </div>
+        </section>
+    </ng-container>
+</section>
+
+<app-approbation-modal
+    *ngIf="showApprobationModal && planning"
+    [planning]="planning"
+    [etapeActuelle]="etapeActuelle"
+    [isSubmitting]="isActionLoading"
+    (confirm)="onApprobationConfirm($event)"
+    (cancel)="closeModals()">
+</app-approbation-modal>
+
+<app-rejet-modal
+    *ngIf="showRejetModal && planning"
+    [planning]="planning"
+    [isSubmitting]="isActionLoading"
+    (confirm)="onRejetConfirm($event)"
+    (cancel)="closeModals()">
+</app-rejet-modal>
+
+<app-demande-modification-modal
+    *ngIf="showDemandeModal && planning"
+    [planning]="planning"
+    [isSubmitting]="isActionLoading"
+    (confirm)="onDemandeConfirm($event)"
+    (cancel)="closeModals()">
+</app-demande-modification-modal>

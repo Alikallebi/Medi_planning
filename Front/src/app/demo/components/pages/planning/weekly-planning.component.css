@@ -1,0 +1,66 @@
+.weekly-grid-wrapper {
+    overflow-x: auto;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+}
+
+.weekly-grid {
+    display: grid;
+    gap: 0;
+    min-width: 1080px;
+    font-size: 14px;
+}
+
+.cell {
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.cell.header {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    background: #f1f5f9;
+}
+
+.day-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.2;
+}
+
+.day-head small {
+    color: #64748b;
+    font-weight: 500;
+}
+
+.employee-header {
+    justify-content: flex-start;
+    padding-left: 10px;
+}
+
+.employee-cell {
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: #fff;
+    min-height: 48px;
+}
+
+.employee-cell.alt-row {
+    background: #f8fafc;
+}
+
+.employee-cell strong {
+    font-size: 0.9rem;
+}
+
+.employee-cell small {
+    color: #64748b;
+    font-size: 0.75rem;
+}

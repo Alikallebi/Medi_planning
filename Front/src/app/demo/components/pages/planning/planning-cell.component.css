@@ -1,0 +1,125 @@
+.planning-cell {
+    position: relative;
+    min-height: 48px;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    transition: box-shadow 0.2s ease, background 0.2s ease;
+    cursor: pointer;
+}
+
+.planning-cell:hover {
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.planning-cell.selected-cell {
+    outline: 2px solid #93c5fd;
+    outline-offset: -2px;
+}
+
+.planning-cell.cell-conflict {
+    background: #fee2e2;
+}
+
+.planning-cell.cell-leave {
+    background: #dbeafe;
+}
+
+.planning-cell.cell-rest {
+    background: #dcfce7;
+}
+
+.assignment-card {
+    min-height: 36px;
+    border-radius: 10px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    cursor: grab;
+}
+
+.assignment-card.is-dragging {
+    transform: scale(1.05);
+    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+}
+
+.shift-line {
+    font-weight: 600;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+}
+
+.shift-jour {
+    background: #dbeafe;
+    color: #1e3a8a;
+}
+
+.shift-nuit {
+    background: #1e293b;
+    color: #fff;
+}
+
+.shift-garde {
+    background: #ffedd5;
+    color: #9a3412;
+}
+
+.shift-astreinte {
+    background: #fef9c3;
+    color: #854d0e;
+}
+
+.shift-conges {
+    background: #f1f5f9;
+    color: #64748b;
+    text-decoration: line-through;
+}
+
+.shift-formation {
+    background: #f3e8ff;
+    color: #6d28d9;
+}
+
+.shift-conflict {
+    border: 1px solid #ef4444;
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.empty-drop-zone {
+    min-height: 36px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    color: #94a3b8;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.planning-cell.drop-valid {
+    background: #ecfdf5;
+    border: 1px dashed #22c55e;
+}
+
+.planning-cell.drop-invalid {
+    background: #fef2f2;
+    border: 1px dashed #ef4444;
+}
+
+.emoji {
+    font-size: 16px;
+}
+
+.cell-warning {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    font-size: 14px;
+}

@@ -1,0 +1,140 @@
+:host {
+    display: block;
+    height: 100%;
+}
+
+.med-sidebar {
+    width: 260px;
+    height: calc(100vh - 70px);
+    background: #f8fafc;
+    border-right: 1px solid #e2e8f0;
+    padding: 0.8rem 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    transition: width 0.3s ease;
+    overflow-x: hidden;
+}
+
+.med-sidebar.collapsed {
+    width: 80px;
+}
+
+.sidebar-header {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.collapse-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    cursor: pointer;
+}
+
+.sidebar-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.section-title {
+    font-size: 0.74rem;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0.35rem 0.45rem;
+}
+
+.nav-item,
+.sub-item {
+    border: none;
+    background: transparent;
+    border-radius: 8px;
+    min-height: 40px;
+    padding: 0.55rem 0.7rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    color: #334155;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-align: left;
+}
+
+.nav-item:hover,
+.sub-item:hover {
+    background: #eef2ff;
+    color: #1d4ed8;
+}
+
+.nav-item i,
+.sub-item i {
+    width: 20px;
+    font-size: 1rem;
+}
+
+.group-parent {
+    justify-content: flex-start;
+    position: relative;
+}
+
+.chevron {
+    margin-left: auto;
+    transition: transform 0.3s ease;
+    font-size: 0.75rem;
+}
+
+.chevron.open {
+    transform: rotate(180deg);
+}
+
+.submenu {
+    margin-left: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    animation: submenuIn 0.2s ease;
+}
+
+.sub-item {
+    padding-left: 0.8rem;
+    font-size: 0.88rem;
+}
+
+.sidebar-footer {
+    margin-top: auto;
+    padding-top: 0.4rem;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.logout-item {
+    color: #b91c1c;
+}
+
+.logout-item:hover {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+@keyframes submenuIn {
+    from {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (max-width: 1024px) {
+    .med-sidebar {
+        width: 80px;
+    }
+}

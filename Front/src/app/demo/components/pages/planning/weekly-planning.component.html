@@ -1,0 +1,36 @@
+<section class="weekly-grid-wrapper">
+    <div class="weekly-grid" [style.gridTemplateColumns]="'280px repeat(' + weekDays.length + ', minmax(120px, 1fr))'">
+        <div class="cell header employee-header">Personnel</div>
+        <div class="cell header" *ngFor="let day of weekDays; let i = index">
+            <div class="day-head">
+                <strong>{{ day }}</strong>
+                <small>{{ dayDates[i] | date:'dd/MM/yyyy' }}</small>
+            </div>
+        </div>
+
+        <ng-container *ngFor="let person of personnel; let rowIndex = index">
+            <div class="cell employee-cell" [class.alt-row]="rowIndex % 2 === 1">
+                <strong>{{ person.prenom }} {{ person.nom }}</strong>
+                <small>{{ person.role }} • {{ person.specialty }}</small>
+            </div>
+
+            <app-planning-cell
+                *ngFor="let day of dayIndexes"
+                [personnel]="person"
+                [dayIndex]="day"
+                [dayDate]="dayDates[day]"
+                [assignment]="getAssignment(person.id, day)"
+                [hasConflict]="hasConflict(person.id, day)"
+                [conflict]="getConflict(person.id, day)"
+                [selected]="selectedCellKeys.has(getCellKey(person.id, day))"
+                [dropValidator]="dropValidator"
+                (dropped)="cellDropped.emit($event)"
+                (clicked)="cellClicked.emit($event)"
+                (contextMenuAction)="cellContextMenu.emit($event)"
+                (selectionStart)="selectionStart.emit($event)"
+                (selectionEnter)="selectionEnter.emit($event)"
+                (selectionEnd)="selectionEnd.emit()">
+            </app-planning-cell>
+        </ng-container>
+    </div>
+</section>

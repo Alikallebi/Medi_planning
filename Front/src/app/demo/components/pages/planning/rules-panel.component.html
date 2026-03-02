@@ -1,0 +1,48 @@
+<aside class="rules-panel">
+    <section>
+        <h4>Règles & contraintes</h4>
+        <ul class="rules-list">
+            <li *ngFor="let rule of rules" [class.ko]="getRuleState(rule) === 'ko'">
+                <i class="pi" [ngClass]="getRuleState(rule) === 'ok' ? 'pi-check-circle ok' : 'pi-times-circle ko'"></i>
+                <div>
+                    <strong>{{ rule.name }}</strong>
+                    <p>{{ rule.description }}</p>
+                </div>
+            </li>
+        </ul>
+    </section>
+
+    <section>
+        <h4>Alertes & conflits <span class="badge">{{ conflicts.length }}</span></h4>
+        <div class="conflict-list" *ngIf="conflicts.length > 0; else noConflict">
+            <article *ngFor="let conflict of conflicts" class="conflict-item" [class.critical]="conflict.severity === 'critical'">
+                <p>{{ conflict.description }}</p>
+                <small *ngIf="conflict.details">{{ conflict.details }}</small>
+                <button type="button" (click)="resolveConflict.emit(conflict.id)">Résoudre</button>
+            </article>
+        </div>
+        <ng-template #noConflict>
+            <p class="empty">Aucun conflit détecté</p>
+        </ng-template>
+    </section>
+
+    <section>
+        <h4>Statistiques</h4>
+        <div class="stats-grid">
+            <div class="stat"><span>{{ stats.occupancyRate }}%</span><small>Taux d'occupation</small></div>
+            <div class="stat"><span>{{ stats.coveredPosts }}/{{ stats.totalPosts }}</span><small>Postes pourvus</small></div>
+            <div class="stat"><span>{{ stats.conflicts }}</span><small>Conflits</small></div>
+        </div>
+    </section>
+
+    <section>
+        <h4>Légende</h4>
+        <ul class="legend-list">
+            <li><i class="legend jour"></i> Jour</li>
+            <li><i class="legend nuit"></i> Nuit</li>
+            <li><i class="legend garde"></i> Garde</li>
+            <li><i class="legend astreinte"></i> Astreinte</li>
+            <li><i class="legend conflit"></i> Conflit</li>
+        </ul>
+    </section>
+</aside>

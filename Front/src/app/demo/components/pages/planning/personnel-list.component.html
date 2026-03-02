@@ -1,0 +1,96 @@
+<aside class="personnel-panel">
+    <header class="panel-header">
+        <h3>Postes disponibles</h3>
+        <span>{{ filteredPersonnel.length }} personnels</span>
+    </header>
+
+    <div class="panel-search">
+        <input
+            type="text"
+            placeholder="Rechercher nom ou rôle"
+            [ngModel]="searchTerm"
+            (ngModelChange)="onSearch($event)" />
+    </div>
+
+    <div class="category-tabs">
+        <button
+            type="button"
+            *ngFor="let category of categories"
+            [class.active]="selectedCategory === category.key"
+            (click)="setCategory(category.key)">
+            {{ category.label }}
+            <span class="badge">{{ category.count }}</span>
+        </button>
+    </div>
+
+    <div class="status-filters">
+        <button type="button" [class.active]="statusFilter === 'all'" (click)="statusFilter = 'all'">Tous</button>
+        <button type="button" [class.active]="statusFilter === 'disponible'" (click)="statusFilter = 'disponible'">Disponibles</button>
+        <button type="button" [class.active]="statusFilter === 'conges'" (click)="statusFilter = 'conges'">Congés</button>
+        <button type="button" [class.active]="statusFilter === 'formation'" (click)="statusFilter = 'formation'">Formation</button>
+    </div>
+
+    <div class="section-toggle" (click)="usersExpanded = !usersExpanded">
+        <strong>Postes disponibles (Utilisateurs)</strong>
+        <i class="pi" [ngClass]="usersExpanded ? 'pi-chevron-down' : 'pi-chevron-right'"></i>
+    </div>
+
+    <div class="personnel-list" *ngIf="usersExpanded">
+        <article
+            class="person-card"
+            *ngFor="let person of filteredPersonnel">
+            <div class="avatar">{{ getInitials(person) }}</div>
+            <div class="meta">
+                <strong>{{ person.prenom }} {{ person.nom }}</strong>
+                <small>{{ person.role }}</small>
+                <small class="specialty">{{ person.specialty }}</small>
+            </div>
+            <div class="actions">
+                <span class="status" [class]="person.status">{{ person.status }}</span>
+                <select title="Type de service" aria-label="Type de service" [(ngModel)]="shiftByPerson[person.id]">
+                    <option value="jour">Jour</option>
+                    <option value="nuit">Nuit</option>
+                    <option value="garde">Garde</option>
+                    <option value="astreinte">Astreinte</option>
+                </select>
+                <span class="grab">⋮⋮</span>
+            </div>
+        </article>
+    </div>
+
+    <div class="section-toggle" (click)="postesExpanded = !postesExpanded">
+        <strong>Postes de travail</strong>
+        <i class="pi" [ngClass]="postesExpanded ? 'pi-chevron-down' : 'pi-chevron-right'"></i>
+    </div>
+
+    <div class="bulk-toolbar" *ngIf="postesExpanded">
+        <select [(ngModel)]="posteTypeFilter" aria-label="Filtrer les postes">
+            <option value="all">Tous types</option>
+            <option value="jour">Jour</option>
+            <option value="nuit">Nuit</option>
+            <option value="garde">Garde</option>
+            <option value="astreinte">Astreinte</option>
+            <option value="conges">Congés</option>
+            <option value="formation">Formation</option>
+        </select>
+    </div>
+
+    <div class="personnel-list" *ngIf="postesExpanded">
+        <article
+            class="poste-card"
+            *ngFor="let poste of filteredPostes"
+            appDragDrop
+            [dragData]="toPosteDragItem(poste)"
+            [class.selected]="isPosteSelected(poste.id)"
+            (click)="togglePosteSelection(poste)"
+            (dragstart)="selectPosteForDrag(poste)">
+            <div class="poste-main">
+                <strong>{{ poste.nom }}</strong>
+                <small>{{ poste.code }} • {{ poste.heureDebut }} - {{ poste.heureFin }}</small>
+            </div>
+            <div class="poste-type" [class]="poste.type">{{ poste.type }}</div>
+            <small class="usage">{{ getPosteUsage(poste.id) }}×</small>
+            <span class="grab">⋮⋮</span>
+        </article>
+    </div>
+</aside>

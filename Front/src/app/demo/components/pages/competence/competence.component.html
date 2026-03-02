@@ -1,0 +1,128 @@
+<div class="p-grid competence-container">
+  <div class="p-col-12">
+    <div class="card">
+      <p-toast></p-toast>
+      <p-confirmDialog></p-confirmDialog>
+
+      <div class="competence-header">
+        <h2>Gestion des Competences</h2>
+        <button pButton type="button" icon="pi pi-plus"
+            class="p-button-rounded p-button-success"
+            (click)="openNew()"
+            pTooltip="Ajouter une competence"
+            title="Ajouter une competence"
+            aria-label="Ajouter une competence">
+        </button>
+      </div>
+
+      <p-table #dt
+           [value]="competences"
+           [rows]="10"
+           [paginator]="true"
+           [loading]="loading"
+           responsiveLayout="scroll"
+           [globalFilterFields]="['nom','description']">
+
+        <ng-template pTemplate="caption">
+          <span class="p-input-icon-left">
+            <i class="pi pi-search"></i>
+            <input pInputText #globalFilter
+                 (input)="dt.filterGlobal(globalFilter.value,'contains')"
+                 placeholder="Rechercher..." />
+          </span>
+        </ng-template>
+
+        <ng-template pTemplate="header">
+          <tr>
+            <th>Nom</th>
+            <th>Description</th>
+            <th>Actif</th>
+            <th>Actions</th>
+          </tr>
+        </ng-template>
+
+        <ng-template pTemplate="body" let-competence>
+          <tr>
+            <td>{{ competence.nom }}</td>
+            <td>{{ competence.description || '-' }}</td>
+            <td>
+              <p-tag
+                [value]="competence.actif ? 'Actif' : 'Inactif'"
+                [severity]="competence.actif ? 'success' : 'danger'">
+              </p-tag>
+            </td>
+            <td>
+              <button pButton icon="pi pi-pencil"
+                  class="p-button-rounded p-button-info mr-2"
+                  (click)="editCompetence(competence)"
+                  pTooltip="Modifier"
+                  title="Modifier"
+                  aria-label="Modifier competence">
+              </button>
+
+              <button pButton icon="pi pi-trash"
+                  class="p-button-rounded p-button-danger"
+                  (click)="deleteCompetence(competence)"
+                  pTooltip="Supprimer"
+                  title="Supprimer"
+                  aria-label="Supprimer competence">
+              </button>
+            </td>
+          </tr>
+        </ng-template>
+
+        <ng-template pTemplate="emptymessage">
+          <tr>
+            <td colspan="4">Aucune competence trouvee</td>
+          </tr>
+        </ng-template>
+      </p-table>
+    </div>
+  </div>
+</div>
+
+<p-dialog [(visible)]="competenceDialog"
+      [style]="{width:'520px'}"
+      [modal]="true"
+      header="{{ editingId ? 'Modifier' : 'Ajouter' }} Competence">
+
+  <form [formGroup]="competenceForm" class="p-fluid">
+    <div class="field">
+      <label for="nom">Nom *</label>
+      <input id="nom" pInputText formControlName="nom"
+           [ngClass]="{'ng-invalid ng-dirty': submitted && nomControl?.invalid}"
+           placeholder="Entrer le nom"
+           title="Nom de la competence">
+      <small class="p-error" *ngIf="submitted && nomControl?.invalid">Le nom est requis.</small>
+    </div>
+
+    <div class="field">
+      <label for="description">Description</label>
+      <textarea id="description" pInputTextarea formControlName="description"
+            placeholder="Entrer la description"
+            rows="4"
+            title="Description de la competence"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="actif">Actif</label>
+      <p-inputSwitch id="actif" formControlName="actif"></p-inputSwitch>
+    </div>
+  </form>
+
+  <ng-template pTemplate="footer">
+    <button pButton label="Annuler"
+        class="p-button-text"
+        (click)="hideDialog()"
+        title="Annuler le formulaire"
+        aria-label="Annuler">
+    </button>
+
+    <button pButton label="Sauvegarder"
+        class="p-button-success"
+        (click)="saveCompetence()"
+        title="Sauvegarder la competence"
+        aria-label="Sauvegarder">
+    </button>
+  </ng-template>
+</p-dialog>
