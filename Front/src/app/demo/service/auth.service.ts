@@ -36,19 +36,25 @@ export class AuthService {
 
     /**
      * Initialise le contexte utilisateur au démarrage de l'application
-     * Si un utilisateur est déjà connecté (token présent), recharge son contexte
+     * Si un utilisateur est déjà connecté (token présent), recharge son contexte.
+     * Le contexte minimal (fallback) est restauré IMMÉDIATEMENT de façon synchrone
+     * depuis le localStorage, pour que le AuthGuard ne redirige pas vers login
+     * lors d'un rafraîchissement de page (F5).
      */
     private initializeUserContext(): void {
         const token = localStorage.getItem('token');
         const userId = localStorage.getItem('idUser');
-        
+
         if (token && userId) {
-            // Utilisateur déjà connecté, charger son contexte
+            // 1. Restauration synchrone immédiate depuis localStorage
+            //    → le guard verra le contexte avant même le retour de l'API
+            this.loadFallbackContext();
+
+            // 2. Puis charger le contexte complet depuis l'API (asynchrone)
             this.loadUserContext(parseInt(userId, 10)).subscribe({
                 error: (err) => {
-                    console.warn('Impossible de restaurer le contexte utilisateur:', err);
-                    // En cas d'erreur, construire un contexte minimal depuis le localStorage
-                    this.loadFallbackContext();
+                    console.warn('Impossible de restaurer le contexte utilisateur depuis l\'API:', err);
+                    // Le fallback est déjà chargé, rien de plus à faire
                 }
             });
         }
@@ -69,6 +75,8 @@ export class AuthService {
                 if (context.nom) localStorage.setItem('nom', context.nom);
                 if (context.prenom) localStorage.setItem('prenom', context.prenom);
                 if (context.email) localStorage.setItem('email', context.email);
+                if (context.serviceId != null) localStorage.setItem('serviceId', context.serviceId.toString());
+                if (context.poleId != null) localStorage.setItem('poleId', context.poleId.toString());
                 return context;
             }),
             catchError(() => {
@@ -81,6 +89,8 @@ export class AuthService {
                         if (context.nom) localStorage.setItem('nom', context.nom);
                         if (context.prenom) localStorage.setItem('prenom', context.prenom);
                         if (context.email) localStorage.setItem('email', context.email);
+                        if (context.serviceId != null) localStorage.setItem('serviceId', context.serviceId.toString());
+                        if (context.poleId != null) localStorage.setItem('poleId', context.poleId.toString());
                         return context;
                     }),
                     catchError(err => {
@@ -102,6 +112,9 @@ export class AuthService {
         const userId = localStorage.getItem('idUser');
         const email = localStorage.getItem('userEmail');
         const role = localStorage.getItem('role');
+        const poleIdRaw = localStorage.getItem('poleId');
+        const serviceIdRaw = localStorage.getItem('serviceId');
+        const equipeIdRaw = localStorage.getItem('equipeId');
 
         if (userId && role) {
             const minimalContext = createUserContext({
@@ -110,7 +123,10 @@ export class AuthService {
                 role: role,
                 nom: '',
                 prenom: '',
-                actif: 1
+                actif: 1,
+                pole_id: poleIdRaw ? parseInt(poleIdRaw, 10) : undefined,
+                service_id: serviceIdRaw ? parseInt(serviceIdRaw, 10) : undefined,
+                equipe_id: equipeIdRaw ? parseInt(equipeIdRaw, 10) : undefined
             });
             this.userContextSubject.next(minimalContext);
         }
@@ -128,11 +144,17 @@ export class AuthService {
                 // Sauvegarder les informations de base dans localStorage
                 localStorage.setItem('idUser', user.id.toString());
                 localStorage.setItem('userEmail', user.email);
+                localStorage.setItem('email', user.email);
                 localStorage.setItem('role', user.role ?? 'STAFF');
                 
                 if (user.token) {
                     localStorage.setItem('token', user.token);
                 }
+                // Sauvegarder immédiatement les IDs de périmètre pour éviter
+                // le race-condition lors du chargement de la page suivante
+                if (user.poleId != null) localStorage.setItem('poleId', user.poleId.toString());
+                if (user.serviceId != null) localStorage.setItem('serviceId', user.serviceId.toString());
+                if (user.equipeId != null) localStorage.setItem('equipeId', user.equipeId.toString());
             }),
             // Charger le contexte complet après le login
             map(user => {
@@ -164,6 +186,8 @@ export class AuthService {
         localStorage.removeItem('nom');
         localStorage.removeItem('prenom');
         localStorage.removeItem('email');
+        localStorage.removeItem('serviceId');
+        localStorage.removeItem('poleId');
         
         this.userContextSubject.next(null);
     }
@@ -215,12 +239,15 @@ export class AuthService {
 
     /**
      * Vérifie si un utilisateur est connecté
-     * @returns true si un token existe
+     * @returns true si un token et un userId existent (vérification synchrone, localStorage)
      */
     public isLoggedIn(): boolean {
         const token = localStorage.getItem('token');
-        const context = this.getCurrentUser();
-        return !!(token && context);
+        const userId = localStorage.getItem('idUser');
+        // On vérifie uniquement le token + userId (données synchrones du localStorage)
+        // Le contexte BehaviorSubject peut ne pas encore être chargé au moment
+        // où le guard s'exécute après un rafraîchissement de page (F5).
+        return !!(token && userId);
     }
 
     /**

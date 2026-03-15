@@ -324,6 +324,34 @@
             color: #1e293b;
             font-weight: 500;
           }
+
+          .users-preview-loading {
+            margin-top: 0.15rem;
+            font-size: 0.75rem;
+            color: #64748b;
+          }
+
+          .users-preview {
+            margin-top: 0.35rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+          }
+
+          .user-chip {
+            background: #e2e8f0;
+            color: #334155;
+            border-radius: 999px;
+            padding: 0.15rem 0.5rem;
+            font-size: 0.72rem;
+            font-weight: 600;
+            line-height: 1.2;
+          }
+
+          .user-chip.more {
+            background: #dbeafe;
+            color: #1d4ed8;
+          }
         }
       }
 
@@ -533,13 +561,21 @@
         .users-header {
           display: flex;
           justify-content: space-between;
-          align-items: center;
+          align-items: flex-start;
           margin-bottom: 1.5rem;
+          gap: 1rem;
 
           h3 {
             margin: 0;
             color: #1e293b;
             font-size: 1.1rem;
+            line-height: 1.45;
+
+            .users-inline-list {
+              display: inline;
+              color: #334155;
+              font-weight: 500;
+            }
           }
         }
 
@@ -650,6 +686,73 @@
           border-radius: 8px;
           overflow-x: auto;
 
+          &.dynamic-tree {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(180px, 1fr));
+            gap: 1.25rem;
+            align-items: start;
+
+            .hierarchy-column {
+              display: flex;
+              flex-direction: column;
+              gap: 0.75rem;
+            }
+
+            .hierarchy-label {
+              font-size: 0.8rem;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.04em;
+              color: #64748b;
+            }
+
+            .current-column {
+              .node-content {
+                background: linear-gradient(135deg, #eff6ff, #ffffff);
+              }
+            }
+
+            .children-list {
+              display: flex;
+              flex-direction: column;
+              gap: 0.75rem;
+            }
+
+            .node-content {
+              display: flex;
+              flex-direction: column;
+              gap: 0.35rem;
+              align-items: flex-start;
+              margin-bottom: 0;
+
+              i {
+                font-size: 1rem;
+              }
+
+              small {
+                color: #64748b;
+                font-size: 0.78rem;
+              }
+            }
+
+            .ghost-node {
+              border-style: dashed;
+              color: #94a3b8;
+              border-color: #cbd5e1;
+              background: #ffffff;
+            }
+
+            .parent-node {
+              border-color: #64748b;
+              color: #475569;
+            }
+
+            .child-node {
+              border-color: #94a3b8;
+              color: #334155;
+            }
+          }
+
           .tree-node {
             display: flex;
             flex-direction: column;
@@ -693,6 +796,40 @@
               border-color: #8b5cf6;
               color: #8b5cf6;
             }
+          }
+        }
+
+        .inheritance-info {
+          margin-top: 1.25rem;
+          padding: 1rem 1.25rem;
+          border-radius: 10px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+
+          h4 {
+            margin: 0 0 0.5rem 0;
+            color: #1e293b;
+          }
+
+          p,
+          span {
+            color: #64748b;
+            font-size: 0.9rem;
+          }
+
+          .detailed-parent {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            flex-wrap: wrap;
+          }
+
+          .parent-role-main {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.6rem;
+            color: #2563eb;
           }
         }
       }
@@ -784,6 +921,13 @@
       border-radius: 6px;
       cursor: pointer;
     }
+    
+      .parent-role-select {
+        min-height: 42px;
+        padding: 0.65rem 0.85rem;
+        background: #fff;
+        color: #1e293b;
+      }
   }
 
   .form-row {

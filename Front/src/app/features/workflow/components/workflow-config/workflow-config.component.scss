@@ -1,0 +1,1058 @@
+﻿// ──────────────────────────────────────────────────────────────
+// Variables
+// ──────────────────────────────────────────────────────────────
+$primary:      #2563eb;
+$primary-dark: #1d4ed8;
+$primary-light: #dbeafe;
+$danger:       #dc2626;
+$danger-dark:  #b91c1c;
+$success:      #16a34a;
+$warning:      #ca8a04;
+$border:       #e2e8f0;
+$bg-light:     #f8fafc;
+$bg-sidebar:   #ffffff;
+$text:         #0f172a;
+$text-muted:   #64748b;
+$radius-lg:    12px;
+$radius-md:    8px;
+$radius-sm:    6px;
+$shadow:       0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+$shadow-lg:    0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+
+// ──────────────────────────────────────────────────────────────
+// Layout principal corrigé
+// ──────────────────────────────────────────────────────────────
+.wf-page-outer {
+    display: flex;
+    gap: 1.5rem;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 1.5rem;
+    min-height: calc(100vh - 2rem);
+    background: #f1f5f9;
+}
+
+// Colonne formulaire (gauche) - prend tout l'espace disponible
+.wf-config-page {
+    flex: 1;
+    min-width: 0; // Évite le débordement
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+// Colonne sidebar (droite) - largeur fixe
+.wf-sidebar {
+    width: 320px;
+    flex-shrink: 0;
+    background: $bg-sidebar;
+    border-radius: $radius-lg;
+    box-shadow: $shadow;
+    border: 1px solid $border;
+    height: fit-content;
+    position: sticky;
+    top: 1.5rem;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    
+    &::-webkit-scrollbar {
+        width: 6px;
+    }
+    
+    &::-webkit-scrollbar-track {
+        background: #f1f1f1;
+        border-radius: 10px;
+    }
+    
+    &::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 10px;
+        
+        &:hover {
+            background: #94a3b8;
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// En-tête amélioré
+// ──────────────────────────────────────────────────────────────
+.wf-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    background: white;
+    padding: 1.25rem 1.5rem;
+    border-radius: $radius-lg;
+    box-shadow: $shadow;
+    border: 1px solid $border;
+
+    h2 {
+        margin: 0;
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: $text;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        
+        &::before {
+            content: '⚙️';
+            font-size: 1.5rem;
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Panneaux améliorés
+// ──────────────────────────────────────────────────────────────
+.panel {
+    background: white;
+    border: 1px solid $border;
+    border-radius: $radius-lg;
+    padding: 1.5rem;
+    box-shadow: $shadow;
+    transition: box-shadow 0.2s;
+
+    &:hover {
+        box-shadow: $shadow-lg;
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Sélecteur de service amélioré
+// ──────────────────────────────────────────────────────────────
+.selector-panel {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    background: linear-gradient(to right, white, #fafcff);
+}
+
+.selector-label {
+    font-weight: 600;
+    color: $text;
+    font-size: 0.95rem;
+}
+
+.select-wrapper {
+    flex: 1;
+    min-width: 250px;
+}
+
+.service-select {
+    width: 100%;
+    padding: 0.6rem 1rem;
+    border: 1px solid $border;
+    border-radius: $radius-md;
+    font-size: 0.95rem;
+    background: white;
+    color: $text;
+    cursor: pointer;
+    transition: all 0.2s;
+
+    &:hover {
+        border-color: $primary;
+    }
+
+    &:focus {
+        outline: none;
+        border-color: $primary;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Circuit de validation amélioré
+// ──────────────────────────────────────────────────────────────
+.circuit-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.circuit-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+
+    h3 {
+        margin: 0;
+        font-size: 1.1rem;
+        font-weight: 600;
+        color: $text;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        
+        &::before {
+            content: '📋';
+            font-size: 1.2rem;
+        }
+    }
+}
+
+// Badge amélioré
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.025em;
+
+    &.badge-actif {
+        background: #dcfce7;
+        color: #166534;
+        
+        &::before {
+            content: '●';
+            margin-right: 0.25rem;
+            font-size: 0.5rem;
+            color: #22c55e;
+        }
+    }
+    
+    &.badge-inactif {
+        background: #fee2e2;
+        color: #991b1b;
+        
+        &::before {
+            content: '○';
+            margin-right: 0.25rem;
+            font-size: 0.5rem;
+            color: #ef4444;
+        }
+    }
+}
+
+// Liste des étapes améliorée
+.etapes-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.etape-item {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    background: $bg-light;
+    border: 1px solid $border;
+    border-radius: $radius-md;
+    padding: 1rem;
+    cursor: grab;
+    transition: all 0.2s;
+
+    &:hover {
+        border-color: $primary;
+        background: white;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        transform: translateY(-1px);
+    }
+
+    &:active {
+        cursor: grabbing;
+        background: $primary-light;
+        border-color: $primary;
+    }
+}
+
+.drag-handle {
+    font-size: 1.2rem;
+    color: $text-muted;
+    cursor: grab;
+    padding: 0.25rem;
+    border-radius: $radius-sm;
+    
+    &:hover {
+        background: rgba(0,0,0,0.05);
+    }
+}
+
+.etape-body {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.etape-numero {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: $text-muted;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background: white;
+    padding: 0.15rem 0.5rem;
+    border-radius: 9999px;
+    border: 1px solid $border;
+
+    &.final {
+        background: $primary-light;
+        color: $primary-dark;
+        border-color: $primary;
+    }
+}
+
+.etape-role {
+    font-weight: 600;
+    color: $text;
+    font-size: 0.95rem;
+
+    &.final {
+        color: $primary-dark;
+    }
+}
+
+.etape-specifique {
+    font-size: 0.8rem;
+    color: $text-muted;
+    font-style: italic;
+    background: white;
+    padding: 0.2rem 0.6rem;
+    border-radius: 9999px;
+    border: 1px dashed $border;
+}
+
+.etape-delai {
+    font-size: 0.75rem;
+    background: #eff6ff;
+    color: $primary-dark;
+    border-radius: 9999px;
+    padding: 0.2rem 0.6rem;
+    font-weight: 500;
+    border: 1px solid #bfdbfe;
+}
+
+.etape-actions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.btn-icon {
+    background: white;
+    border: 1px solid $border;
+    border-radius: $radius-sm;
+    width: 32px;
+    height: 32px;
+    cursor: pointer;
+    font-size: 0.9rem;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    &.btn-edit:hover {
+        background: #eff6ff;
+        border-color: $primary;
+        color: $primary;
+    }
+    
+    &.btn-delete:hover {
+        background: #fef2f2;
+        border-color: $danger;
+        color: $danger;
+    }
+}
+
+// Étape finale améliorée
+.etape-finale {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    background: linear-gradient(to right, #eff6ff, #ffffff);
+    border: 2px solid #bfdbfe;
+    border-radius: $radius-md;
+    padding: 1rem;
+    margin-top: 0.5rem;
+
+    .final-icon {
+        font-size: 1.3rem;
+        background: white;
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 9999px;
+        border: 2px solid $primary;
+        color: $primary;
+    }
+}
+
+// Bouton ajouter amélioré
+.add-etape-row {
+    margin-top: 0.75rem;
+    display: flex;
+    justify-content: center;
+}
+
+.btn-primary {
+    background: $primary;
+    color: white;
+    border: none;
+    padding: 0.6rem 1.2rem;
+    border-radius: $radius-md;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    transition: all 0.2s;
+
+    &:hover:not(:disabled) {
+        background: $primary-dark;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.3);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+}
+
+.btn-ghost {
+    background: white;
+    color: $text;
+    border: 1px solid $border;
+    padding: 0.6rem 1.2rem;
+    border-radius: $radius-md;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    transition: all 0.2s;
+
+    &:hover:not(:disabled) {
+        background: $bg-light;
+        border-color: $text-muted;
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Sidebar améliorée
+// ──────────────────────────────────────────────────────────────
+.sidebar-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1.25rem 1.25rem 0.75rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: $text-muted;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+
+    span:first-child {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        
+        &::before {
+            content: '📋';
+            font-size: 1rem;
+        }
+    }
+
+    .sidebar-count {
+        background: $primary;
+        color: white;
+        border-radius: 9999px;
+        font-size: 0.7rem;
+        padding: 0.15rem 0.5rem;
+        font-weight: 600;
+    }
+
+    .sidebar-refresh {
+        margin-left: auto;
+        background: white;
+        border: 1px solid $border;
+        border-radius: $radius-sm;
+        width: 2rem;
+        height: 2rem;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1rem;
+        color: $text-muted;
+        transition: all 0.2s;
+
+        &:hover {
+            background: $bg-light;
+            border-color: $primary;
+            color: $primary;
+            transform: rotate(30deg);
+        }
+
+        .spinning {
+            animation: spin 0.8s linear infinite;
+        }
+    }
+}
+
+.sidebar-loading,
+.sidebar-empty {
+    padding: 2rem 1.25rem;
+    text-align: center;
+    color: $text-muted;
+    
+    p {
+        margin: 0 0 0.25rem;
+        font-size: 0.9rem;
+    }
+    
+    small {
+        font-size: 0.75rem;
+        opacity: 0.7;
+    }
+}
+
+.sidebar-list {
+    list-style: none;
+    margin: 0;
+    padding: 0.5rem 0.75rem 1rem;
+}
+
+.sidebar-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    cursor: pointer;
+    border-radius: $radius-md;
+    transition: all 0.2s;
+    margin-bottom: 0.25rem;
+    border: 1px solid transparent;
+
+    &:hover {
+        background: $bg-light;
+        border-color: $border;
+        
+        .sidebar-actions {
+            opacity: 1;
+        }
+    }
+
+    &.sidebar-item-active {
+        background: $primary-light;
+        border-color: $primary;
+        
+        .sidebar-svc {
+            color: $primary-dark;
+            font-weight: 700;
+        }
+    }
+
+    .sidebar-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        transition: all 0.2s;
+
+        &.dot-on {
+            background: $success;
+            box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.2);
+        }
+        
+        &.dot-off {
+            background: $text-muted;
+            opacity: 0.4;
+        }
+    }
+
+    .sidebar-item-info {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+
+        .sidebar-svc {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: $text;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .sidebar-meta {
+            font-size: 0.7rem;
+            color: $text-muted;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .sidebar-badge {
+            border-radius: 9999px;
+            font-size: 0.6rem;
+            font-weight: 700;
+            padding: 0.15rem 0.4rem;
+            text-transform: uppercase;
+
+            &.badge-on {
+                background: #dcfce7;
+                color: #166534;
+            }
+            
+            &.badge-off {
+                background: #f1f5f9;
+                color: #94a3b8;
+            }
+        }
+    }
+
+    .sidebar-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.1rem;
+        opacity: 0;
+        transition: opacity 0.2s;
+
+        button {
+            background: none;
+            border: none;
+            width: 28px;
+            height: 28px;
+            cursor: pointer;
+            border-radius: $radius-sm;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s;
+
+            &:hover {
+                background: white;
+                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+                
+                &:first-child { color: $primary; }
+                &:nth-child(2) { color: $success; }
+                &:last-child { color: $danger; }
+            }
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Paramètres améliorés
+// ──────────────────────────────────────────────────────────────
+.params-panel {
+    h3 {
+        margin: 0 0 1.25rem;
+        font-size: 1rem;
+        font-weight: 700;
+        color: $text;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        
+        &::before {
+            content: '⚙️';
+            font-size: 1.1rem;
+        }
+    }
+}
+
+.param-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid $border;
+    
+    &:last-child {
+        border-bottom: none;
+    }
+}
+
+// Toggle switch amélioré
+.switch-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    cursor: pointer;
+    padding: 0.25rem 0;
+}
+
+.switch-input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+
+    &:checked + .switch-track {
+        background: $primary;
+        
+        &::after {
+            transform: translateX(20px);
+            background: white;
+        }
+    }
+}
+
+.switch-track {
+    position: relative;
+    display: inline-block;
+    width: 48px;
+    height: 26px;
+    background: #cbd5e1;
+    border-radius: 9999px;
+    flex-shrink: 0;
+    transition: background 0.3s;
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.2);
+
+    &::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 20px;
+        height: 20px;
+        background: white;
+        border-radius: 50%;
+        transition: transform 0.3s;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+}
+
+.switch-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+
+    strong {
+        font-size: 0.95rem;
+        color: $text;
+    }
+    
+    small {
+        color: $text-muted;
+        font-size: 0.8rem;
+    }
+}
+
+// Input group amélioré
+.input-group {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.input-number {
+    width: 100px;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid $border;
+    border-radius: $radius-md;
+    font-size: 0.95rem;
+    text-align: right;
+    transition: all 0.2s;
+
+    &:focus {
+        outline: none;
+        border-color: $primary;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+    }
+}
+
+.input-suffix {
+    color: $text-muted;
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+// Checkboxes améliorées
+.checkbox-group {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    cursor: pointer;
+    padding: 0.5rem;
+    border-radius: $radius-md;
+    transition: background 0.2s;
+
+    &:hover {
+        background: $bg-light;
+    }
+
+    input[type='checkbox'] {
+        margin-top: 0.2rem;
+        width: 1.1rem;
+        height: 1.1rem;
+        accent-color: $primary;
+        cursor: pointer;
+    }
+
+    span {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+
+        strong {
+            font-size: 0.92rem;
+            color: $text;
+        }
+        
+        small {
+            color: $text-muted;
+            font-size: 0.8rem;
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Barre d'action améliorée
+// ──────────────────────────────────────────────────────────────
+.action-bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 1rem;
+    margin-top: 0.5rem;
+}
+
+// ──────────────────────────────────────────────────────────────
+// Modales améliorées
+// ──────────────────────────────────────────────────────────────
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3000;
+    padding: 1rem;
+}
+
+.modal {
+    background: white;
+    border-radius: $radius-lg;
+    width: 100%;
+    max-width: 520px;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    max-height: 90vh;
+    overflow: hidden;
+    animation: modalSlideIn 0.3s ease;
+
+    &.modal-sm {
+        max-width: 400px;
+    }
+}
+
+@keyframes modalSlideIn {
+    from {
+        opacity: 0;
+        transform: translateY(-20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1.25rem 1.5rem;
+    border-bottom: 2px solid $primary;
+    background: linear-gradient(to right, $primary-light, white);
+
+    h4 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        color: $text;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    &.modal-header-danger {
+        background: #fef2f2;
+        border-bottom-color: $danger;
+        
+        h4 {
+            color: $danger-dark;
+        }
+    }
+}
+
+.modal-close {
+    background: white;
+    border: 1px solid $border;
+    border-radius: $radius-sm;
+    width: 32px;
+    height: 32px;
+    cursor: pointer;
+    font-size: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+
+    &:hover {
+        background: $bg-light;
+        border-color: $danger;
+        color: $danger;
+    }
+}
+
+.modal-body {
+    padding: 1.5rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    padding: 1.25rem 1.5rem;
+    border-top: 1px solid $border;
+    background: $bg-light;
+}
+
+// ──────────────────────────────────────────────────────────────
+// Formulaire dans modale amélioré
+// ──────────────────────────────────────────────────────────────
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+
+    label:not(.checkbox-label) {
+        font-weight: 600;
+        font-size: 0.9rem;
+        color: $text;
+    }
+}
+
+.form-select {
+    padding: 0.6rem 1rem;
+    border: 1px solid $border;
+    border-radius: $radius-md;
+    font-size: 0.9rem;
+    background: white;
+    color: $text;
+    width: 100%;
+    cursor: pointer;
+    transition: all 0.2s;
+
+    &:hover {
+        border-color: $primary;
+    }
+
+    &:focus {
+        outline: none;
+        border-color: $primary;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+    }
+}
+
+.form-hint {
+    color: $text-muted;
+    font-size: 0.75rem;
+    margin-top: 0.25rem;
+}
+
+// ──────────────────────────────────────────────────────────────
+// État vide amélioré
+// ──────────────────────────────────────────────────────────────
+.empty-state {
+    text-align: center;
+    padding: 4rem 2rem;
+    background: linear-gradient(135deg, white, $bg-light);
+
+    .empty-icon {
+        font-size: 4rem;
+        margin-bottom: 1rem;
+        opacity: 0.5;
+    }
+
+    h3 {
+        margin: 0 0 0.5rem;
+        color: $text;
+        font-size: 1.2rem;
+    }
+    
+    p {
+        color: $text-muted;
+        margin: 0;
+        font-size: 0.95rem;
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// Responsive
+// ──────────────────────────────────────────────────────────────
+@media (max-width: 1024px) {
+    .wf-page-outer {
+        flex-direction: column;
+        padding: 1rem;
+    }
+    
+    .wf-sidebar {
+        width: 100%;
+        position: static;
+        max-height: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .panel {
+        padding: 1rem;
+    }
+    
+    .selector-panel {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    
+    .etape-item {
+        flex-wrap: wrap;
+    }
+    
+    .etape-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+    
+    .action-bar {
+        flex-direction: column-reverse;
+        
+        .btn {
+            width: 100%;
+            justify-content: center;
+        }
+    }
+}

@@ -22,6 +22,8 @@ import { TagModule } from 'primeng/tag';
 import { ColorPickerModule } from 'primeng/colorpicker';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { ChipsModule } from 'primeng/chips';
+import { MultiSelectModule } from 'primeng/multiselect';
+import { InputSwitchModule } from 'primeng/inputswitch';
 
 @NgModule({
     imports: [
@@ -45,7 +47,9 @@ import { ChipsModule } from 'primeng/chips';
         TagModule,
         ColorPickerModule,
         InputNumberModule,
-        ChipsModule
+        ChipsModule,
+        MultiSelectModule,
+        InputSwitchModule
     ],
     declarations: [PoleComponent]
 })

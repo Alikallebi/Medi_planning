@@ -1,8 +1,9 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable, of } from 'rxjs';
-import { delay, map, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, forkJoin, of } from 'rxjs';
+import { catchError, delay, map, tap } from 'rxjs/operators';
 import { environment } from 'src/environments/environment';
+import { normalizeRole } from '../../features/workflow/models/user-context.model';
 
 export type ServiceStatus = 'active' | 'inactive';
 
@@ -87,6 +88,12 @@ export class CurrentServiceService {
         this.loadingSubject.next(false);
     }
 
+    /** Recharge les services depuis l'API en tenant compte du rôle courant.
+     *  À appeler après login pour que le filtre par pôle soit correctement appliqué. */
+    reloadServices(): void {
+        this.loadServicesFromApi();
+    }
+
     toggleFavorite(serviceId: string): void {
         const updated = this.servicesSubject.value.map(service => {
             if (service.id !== serviceId || service.id === 'all') {
@@ -133,45 +140,123 @@ export class CurrentServiceService {
     }
 
     private resolveServicesForRole(): MedicalService[] {
-        const role = (localStorage.getItem('role') || '').toUpperCase();
-        const canSeeAll = ['ADMIN', 'SUPER_ADMIN', 'RH'].includes(role);
+        const canSeeAll = this.hasGlobalServiceAccess();
         if (canSeeAll) {
             return [this.superUserOption, ...this.allServices];
         }
-        return [this.allServices[0]];
+        // For chef-service and other restricted roles, return only their assigned service.
+        // The real service will be resolved from the API in loadServicesFromApi().
+        // We return an empty list here so the page doesn't load with a wrong hardcoded default.
+        return [];
+    }
+
+    private getUserServiceId(): string | null {
+        return localStorage.getItem('serviceId') || localStorage.getItem('service_id') || null;
     }
 
     private loadServicesFromApi(): void {
-        this.http.get<any[]>(this.apiUrl).subscribe({
-            next: (services) => {
-                const mapped = (services || []).map((service, index) => ({
+        const staffUrl = `${environment.apiBaseUrl}/api/staff`;
+
+        forkJoin({
+            services: this.http.get<any[]>(this.apiUrl).pipe(catchError(() => of([]))),
+            staff:    this.http.get<any[]>(staffUrl).pipe(catchError(() => of([])))
+        }).subscribe(({ services, staff }) => {
+            if (!services || services.length === 0) {
+                this.servicesFromApiSubject.next(false);
+                return;
+            }
+
+            // Build a map: serviceId (number) → real staff count
+            const countByServiceId = new Map<number, number>();
+            for (const member of (staff || [])) {
+                const sid = Number(member.serviceId ?? member.ServiceId ?? null);
+                if (Number.isFinite(sid) && sid > 0) {
+                    countByServiceId.set(sid, (countByServiceId.get(sid) ?? 0) + 1);
+                }
+            }
+
+            const totalStaff = (staff || []).length;
+
+            const mapped: MedicalService[] = services.map((service, index) => {
+                const numericId = Number(service.id);
+                const realCount = Number.isFinite(numericId)
+                    ? (countByServiceId.get(numericId) ?? 0)
+                    : 0;
+                return {
                     id: String(service.id ?? service.code ?? `service-${index + 1}`),
                     name: String(service.nom ?? service.name ?? `Service ${index + 1}`),
-                    staffCount: Number(service.effectif?.total ?? service.effectifTotal ?? 0),
+                    staffCount: realCount,
                     icon: 'pi pi-briefcase',
                     status: (String(service.statut ?? 'ACTIF').toUpperCase() === 'INACTIF' ? 'inactive' : 'active') as ServiceStatus,
                     isFavorite: false
-                } as MedicalService));
+                };
+            });
 
-                if (mapped.length === 0) {
-                    return;
-                }
-
-                const role = (localStorage.getItem('role') || '').toUpperCase();
-                const canSeeAll = ['ADMIN', 'SUPER_ADMIN', 'RH'].includes(role);
-                const resolved = canSeeAll ? [this.superUserOption, ...mapped] : [mapped[0]];
-
-                this.servicesSubject.next(resolved);
-                this.servicesFromApiSubject.next(true);
-
-                const currentId = this.currentServiceSubject.value?.id;
-                const nextCurrent = resolved.find(service => service.id === currentId) ?? resolved[0];
-                this.currentServiceSubject.next(nextCurrent);
-            },
-            error: () => {
-                this.servicesFromApiSubject.next(false);
+            if (mapped.length === 0) {
+                return;
             }
+
+            // Update global "Tous les services" badge with real total
+            const superOption: MedicalService = { ...this.superUserOption, staffCount: totalStaff };
+
+            const canSeeAll = this.hasGlobalServiceAccess();
+            let resolved: MedicalService[];
+
+            if (canSeeAll) {
+                resolved = [superOption, ...mapped];
+            } else if (this.isChefPoleByRole()) {
+                // Chef de Pôle : afficher uniquement les services appartenant à son pôle
+                // (pas seulement son propre service)
+                const poleId = this.getUserPoleId();
+                if (poleId) {
+                    // services et mapped sont en correspondance 1-to-1 (même ordre)
+                    const poleServices = mapped.filter(
+                        (_, i) => Number(services[i]?.poleId ?? services[i]?.pole_id) === poleId
+                    );
+                    resolved = poleServices.length > 0 ? poleServices : mapped;
+                } else {
+                    resolved = mapped;
+                }
+            } else {
+                // For restricted roles (chef-service, etc.), only expose their own service.
+                const userServiceId = this.getUserServiceId();
+                const userService = userServiceId
+                    ? mapped.find(s => s.id === userServiceId)
+                    : null;
+                resolved = userService ? [userService] : mapped.length > 0 ? [mapped[0]] : [];
+            }
+
+            if (resolved.length === 0) {
+                return;
+            }
+
+            this.servicesSubject.next(resolved);
+            this.servicesFromApiSubject.next(true);
+
+            // Keep the current service if it's still in the resolved list,
+            // otherwise switch to the user's own service.
+            const currentId = this.currentServiceSubject.value?.id;
+            const nextCurrent = resolved.find(s => s.id === currentId) ?? resolved[0];
+            this.currentServiceSubject.next(nextCurrent);
         });
+    }
+
+    private hasGlobalServiceAccess(): boolean {
+        const rawRole = (localStorage.getItem('role') || '').trim().toLowerCase();
+        const normalizedRole = rawRole.replace(/[_\s]+/g, '-');
+        const allowedRoles = new Set(['admin', 'super-admin', 'rh', 'admin-gta', 'validateur-rh', 'planificateur-rh']);
+        return allowedRoles.has(normalizedRole);
+    }
+
+    private isChefPoleByRole(): boolean {
+        const rawRole = localStorage.getItem('role') || '';
+        return normalizeRole(rawRole) === 'chef-pole';
+    }
+
+    private getUserPoleId(): number | null {
+        const raw = localStorage.getItem('poleId');
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : null;
     }
 
     private buildSnapshot(serviceId: string): ServiceDashboardSnapshot {

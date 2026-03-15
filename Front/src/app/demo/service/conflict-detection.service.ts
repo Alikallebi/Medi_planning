@@ -99,6 +99,13 @@ export class ConflictDetectionService {
         return conflicts;
     }
 
+    /** Shift types that represent rest or leave — these never violate work-rest rules. */
+    private readonly REST_SHIFT_TYPES = new Set(['conges', 'conge', 'repos', 'ca', 'rtt', 'maladie', 'formation', 'absence']);
+
+    private isRestOrLeave(shiftType?: string): boolean {
+        return !!shiftType && this.REST_SHIFT_TYPES.has(shiftType.toLowerCase());
+    }
+
     private detectRestViolations(planning: PlanningData, totalDays: number): Conflict[] {
         const conflicts: Conflict[] = [];
 
@@ -108,6 +115,11 @@ export class ConflictDetectionService {
                 const current = this.getMainAssignmentForDay(planning, person.id, day);
 
                 if (!previous || !current) {
+                    continue;
+                }
+
+                // Repos/congés ne sont jamais soumis à la règle des 11h de repos
+                if (this.isRestOrLeave(previous.shiftType) || this.isRestOrLeave(current.shiftType)) {
                     continue;
                 }
 
@@ -142,6 +154,11 @@ export class ConflictDetectionService {
                 const previous = this.getMainAssignmentForDay(planning, person.id, day - 1);
                 const current = this.getMainAssignmentForDay(planning, person.id, day);
                 if (!previous || !current) {
+                    continue;
+                }
+
+                // Un jour de repos/congé entre deux postes n'est jamais incompatible
+                if (this.isRestOrLeave(previous.shiftType) || this.isRestOrLeave(current.shiftType)) {
                     continue;
                 }
 

@@ -10,6 +10,7 @@ import { BlockedPlanningsComponent } from './components/blocked-plannings/blocke
 import { CommentSectionComponent } from './components/comment-section/comment-section.component';
 import { ConfirmationModalComponent } from './components/modals/confirmation-modal/confirmation-modal.component';
 import { DemandeModificationModalComponent } from './components/modals/demande-modification-modal/demande-modification-modal.component';
+import { MesSoumissionsComponent } from './components/mes-soumissions/mes-soumissions.component';
 import { RejetModalComponent } from './components/modals/rejet-modal/rejet-modal.component';
 import { PlanningPreviewComponent } from './components/planning-preview/planning-preview.component';
 import { WorkflowToastComponent } from './components/toast/workflow-toast.component';
@@ -20,6 +21,7 @@ import { ValidationInboxComponent } from './components/validation-inbox/validati
 import { ValidationTimelineComponent } from './components/validation-timeline/validation-timeline.component';
 import { WorkflowChartsComponent } from './components/workflow-charts/workflow-charts.component';
 import { KpiCardsComponent } from './components/kpi-cards/kpi-cards.component';
+import { WorkflowConfigComponent } from './components/workflow-config/workflow-config.component';
 import { RoleGuard } from './guards/role.guard';
 import { PerimeterGuard } from './guards/perimeter.guard';
 import { AuthGuard } from '../../auth.guard';
@@ -40,7 +42,9 @@ import { AuthGuard } from '../../auth.guard';
         KpiCardsComponent,
         WorkflowChartsComponent,
         BlockedPlanningsComponent,
-        ValidatorPerformanceComponent
+        ValidatorPerformanceComponent,
+        WorkflowConfigComponent,
+        MesSoumissionsComponent
     ],
     imports: [
         CommonModule,
@@ -64,17 +68,21 @@ import { AuthGuard } from '../../auth.guard';
                 path: 'admin-dashboard',
                 component: AdminDashboardComponent,
                 canActivate: [AuthGuard]
-                // TODO: Réactiver RoleGuard une fois les rôles configurés
-                // canActivate: [AuthGuard, RoleGuard],
-                // data: { roles: ['super-admin', 'admin-gta'] }
             },
             {
                 path: 'audit-trail',
                 component: AuditTrailComponent,
                 canActivate: [AuthGuard]
-                // TODO: Réactiver RoleGuard une fois les rôles configurés
-                // canActivate: [AuthGuard, RoleGuard],
-                // data: { roles: ['super-admin', 'admin-gta'] }
+            },
+            {
+                path: 'workflow-config',
+                component: WorkflowConfigComponent,
+                canActivate: [AuthGuard]
+            },
+            {
+                path: 'mes-soumissions',
+                component: MesSoumissionsComponent,
+                canActivate: [AuthGuard]
             }
         ])
     ],

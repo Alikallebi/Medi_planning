@@ -6,7 +6,7 @@
         <div class="grid">
             <div class="col-12 md:col-8">
                 <div class="header-title">
-                    <span class="title-icon">👥</span>
+                    <i class="pi pi-users title-icon" aria-hidden="true"></i>
                     <span>Gestion des utilisateurs</span>
                 </div>
                 <div class="user-count">
@@ -20,11 +20,13 @@
                         label="Nouvel utilisateur" 
                         icon="pi pi-plus" 
                         class="p-button-primary"
+                        *ngIf="rbac.canEdit('admin.utilisateurs')"
                         (click)="openNew()"></button>
                     <button pButton 
                         label="Importer" 
                         icon="pi pi-upload" 
                         class="p-button-secondary"
+                        *ngIf="rbac.canEdit('admin.utilisateurs')"
                         (click)="showImportDialog()"></button>
                     <button pButton 
                         icon="pi pi-download" 
@@ -132,7 +134,7 @@
     </div>
 
     <!-- BARRE D'ACTIONS EN LOT -->
-    <div class="bulk-actions-bar" *ngIf="selectedStaff && selectedStaff.length > 0">
+    <div class="bulk-actions-bar" *ngIf="selectedStaff && selectedStaff.length > 0 && rbac.canEdit('admin.utilisateurs')">
         <div class="selection-info">
             {{selectedStaff.length}} élément(s) sélectionné(s)
         </div>
@@ -221,7 +223,7 @@
                             {{getRoleLabel(user.role)}}
                         </span>
                     </td>
-                    <td>{{user.service?.nom || 'Non affecté'}}</td>
+                    <td>{{user.service?.nom || user.service_nom || 'Non affecté'}}</td>
                     <td>
                         <span class="status-badge" [ngClass]="user.actif ? 'active' : 'inactive'">
                             <span class="status-dot"></span>
@@ -240,11 +242,13 @@
                                 icon="pi pi-pencil" 
                                 class="p-button-rounded p-button-text p-button-success"
                                 pTooltip="Modifier"
+                                *ngIf="rbac.canEdit('admin.utilisateurs')"
                                 (click)="editStaff(user)"></button>
                             <button pButton 
                                 icon="pi pi-trash" 
                                 class="p-button-rounded p-button-text p-button-danger"
                                 pTooltip="Supprimer"
+                                *ngIf="rbac.canEdit('admin.utilisateurs')"
                                 (click)="deleteStaff(user)"></button>
                             <button pButton 
                                 icon="pi pi-ellipsis-v" 
@@ -611,13 +615,35 @@
         <p-tabPanel header="Pro">
             <div class="form-grid two-columns">
                 <div class="form-field">
-                    <label>Spécialité</label>
-                    <p-dropdown 
-                        [options]="specialites" 
+                    <label>Métier <span class="required">*</span></label>
+                    <p-dropdown
+                        [options]="metiers"
                         [(ngModel)]="staff.specialite"
-                        optionLabel="nom"
-                        placeholder="Choisir"
-                        appendTo="body">
+                        optionLabel="label"
+                        optionValue="nom"
+                        placeholder="Choisir un métier"
+                        [filter]="true"
+                        filterBy="label"
+                        [showClear]="true"
+                        appendTo="body"
+                        [ngClass]="{'ng-invalid ng-dirty': !staff.specialite && staff._touched}">
+                        <ng-template pTemplate="item" let-m>
+                            <div class="metier-option">
+                                <span class="metier-nom">{{ m.nom }}</span>
+                                <div class="metier-badges">
+                                    <span class="badge-code" *ngIf="m.code">{{ m.code }}</span>
+                                    <span class="badge-cat" [attr.data-cat]="m.categorie">{{ m.categorie }}</span>
+                                    <span class="badge-garde" *ngIf="m.besoinGarde" title="Besoin garde">G</span>
+                                    <span class="badge-astr" *ngIf="m.besoinAstreinte" title="Besoin astreinte">A</span>
+                                </div>
+                            </div>
+                        </ng-template>
+                        <ng-template pTemplate="selectedItem" let-m>
+                            <div class="metier-selected" *ngIf="m">
+                                <span>{{ m.nom }}</span>
+                                <span class="badge-code" *ngIf="m.code">{{ m.code }}</span>
+                            </div>
+                        </ng-template>
                     </p-dropdown>
                 </div>
 

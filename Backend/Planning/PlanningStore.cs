@@ -1,15 +1,96 @@
 ﻿using MySqlConnector;
+using Backend.Email;
 
 namespace Backend.Planning;
 
 public sealed partial class PlanningStore
 {
     private readonly string _connectionString;
+    private readonly IEmailService _emailService;
 
-    public PlanningStore(IConfiguration configuration)
+    public PlanningStore(IConfiguration configuration, IEmailService emailService)
     {
         _connectionString = configuration.GetConnectionString("ClinisysDb")
             ?? throw new InvalidOperationException("Connection string 'ClinisysDb' is missing.");
+        _emailService = emailService;
+    }
+
+    // ─── helpers notifications ────────────────────────────────────────────────
+
+    /// <summary>
+    /// Envoie un e-mail de modification de planning à l'agent si ses préférences
+    /// NotifEmail ET NotifModifications sont activées.
+    /// </summary>
+    private async Task NotifyPlanningModifiedAsync(
+        MySqlConnection connection,
+        string personnelId,
+        string serviceName,
+        string weekLabel,
+        MySqlTransaction? tx = null)
+    {
+        if (!int.TryParse(personnelId, out var uid)) return;
+
+        const string sql = @"
+SELECT nom, prenom, email, notif_email, notif_modifications
+FROM staff_users WHERE id = @id LIMIT 1;";
+
+        await using var cmd = tx is null
+            ? new MySqlCommand(sql, connection)
+            : new MySqlCommand(sql, connection, tx);
+
+        cmd.Parameters.AddWithValue("@id", uid);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return;
+
+        var notifEmail = reader.GetBoolean("notif_email");
+        var notifModif = reader.GetBoolean("notif_modifications");
+
+        if (!notifEmail || !notifModif) return;
+
+        var nom    = reader.IsDBNull(reader.GetOrdinal("nom"))    ? "" : reader.GetString("nom");
+        var prenom = reader.IsDBNull(reader.GetOrdinal("prenom")) ? "" : reader.GetString("prenom");
+        var email  = reader.IsDBNull(reader.GetOrdinal("email"))  ? "" : reader.GetString("email");
+        await reader.CloseAsync();
+
+        if (string.IsNullOrWhiteSpace(email)) return;
+
+        var fullName = $"{prenom} {nom}".Trim();
+        var lien     = $"/pages/planning";
+        var html     = EmailTemplates.PlanningModifie(fullName, serviceName, weekLabel, lien);
+
+        _ = _emailService.SendAsync(email, fullName, "Votre planning a été modifié", html);
+    }
+
+    // ─── fin helpers notifications ────────────────────────────────────────────
+
+    /// <summary>Charge le nom/prénom des agents à partir de leurs IDs (staff_users).</summary>
+    public async Task<IReadOnlyList<PersonnelInfo>> GetPersonnelByIdsAsync(IEnumerable<string> ids)
+    {
+        var idList = ids.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        if (idList.Count == 0) return [];
+
+        // Build IN clause safely using positional parameters
+        var paramNames = idList.Select((_, i) => $"@id{i}").ToList();
+        var sql = $"SELECT id, nom, prenom FROM staff_users WHERE id IN ({string.Join(',', paramNames)}) ORDER BY nom, prenom;";
+
+        await using var connection = new MySqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var cmd = new MySqlCommand(sql, connection);
+        for (int i = 0; i < idList.Count; i++)
+            cmd.Parameters.AddWithValue(paramNames[i], idList[i]);
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var result = new List<PersonnelInfo>();
+        while (await reader.ReadAsync())
+        {
+            result.Add(new PersonnelInfo
+            {
+                Id     = reader["id"]?.ToString() ?? string.Empty,
+                Nom    = reader.IsDBNull(reader.GetOrdinal("nom"))    ? string.Empty : reader.GetString("nom"),
+                Prenom = reader.IsDBNull(reader.GetOrdinal("prenom")) ? string.Empty : reader.GetString("prenom")
+            });
+        }
+        return result;
     }
 
     public async Task InitializeAsync()
@@ -87,7 +168,8 @@ CREATE TABLE IF NOT EXISTS planning (
     note TEXT NULL,
     created_at DATETIME NULL,
     updated_at DATETIME NULL,
-    INDEX ix_planning_service_week (service_id, week_start)
+    INDEX ix_planning_service_week (service_id, week_start),
+    INDEX ix_planning_week_id (planning_week_id)
 );
 
 CREATE OR REPLACE VIEW planning_overview AS
@@ -115,6 +197,23 @@ LEFT JOIN planning_assignments a ON a.planning_week_id = w.id;";
 
         await using var cmd = new MySqlCommand(ddl, connection);
         await cmd.ExecuteNonQueryAsync();
+
+        // Ajouter l'index sur planning_week_id si absent (base existante sans ix_planning_week_id)
+        const string checkIdxSql = @"
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME   = 'planning'
+  AND INDEX_NAME   = 'ix_planning_week_id';";
+        await using var checkIdxCmd = new MySqlCommand(checkIdxSql, connection);
+        var idxExists = Convert.ToInt32(await checkIdxCmd.ExecuteScalarAsync()) > 0;
+        if (!idxExists)
+        {
+            await using var addIdxCmd = new MySqlCommand(
+                "ALTER TABLE planning ADD INDEX ix_planning_week_id (planning_week_id);", connection);
+            await addIdxCmd.ExecuteNonQueryAsync();
+        }
+
+        // Reconstruire la table planning depuis zéro pour purger les doublons et données obsolètes
         await SyncPlanningTableAsync(connection);
         
         // Seed test planning data for Service Urgences (serviceId=1)
@@ -135,8 +234,38 @@ LEFT JOIN planning_assignments a ON a.planning_week_id = w.id;";
         await using var connection = new MySqlConnection(_connectionString);
         await connection.OpenAsync();
 
-        var weekId = await EnsureWeekAsync(connection, serviceId, serviceName, start, end);
-        
+        // Résoudre le vrai nom du service depuis la BD (affichage uniquement, pas d'enregistrement)
+        var dbServiceName = await ResolveServiceNameFromDbAsync(connection, serviceId);
+        if (!string.IsNullOrWhiteSpace(dbServiceName))
+            serviceName = dbServiceName;
+
+        // Lecture seule : ne PAS créer de ligne planning_weeks si elle n'existe pas encore.
+        // Les lignes sont créées uniquement lors d'une sauvegarde d'affectation (SaveAssignmentAsync, etc.)
+        var weekId = await FindWeekIdAsync(connection, serviceId, start, end);
+
+        // Si pas de semaine pour ce service ET qu'un poleId est fourni (Chef de Pôle),
+        // on continue quand même pour charger les affectations des autres services du pôle.
+        if (string.IsNullOrEmpty(weekId) && !poleId.HasValue)
+        {
+            var emptyPersonnel = await GetPersonnelByServiceAsync(connection, serviceId, poleId, equipeId, userId);
+            return new PlanningData
+            {
+                Id = BuildPlanningId(serviceId, start),
+                ServiceId = serviceId,
+                ServiceName = serviceName,
+                WeekStart = start,
+                WeekEnd = end,
+                WorkflowStatus = null,
+                WorkflowId = null,
+                CanSubmit = true,
+                Assignments = [],
+                Personnel = emptyPersonnel.ToList(),
+                Rules = DefaultRules(),
+                Conflicts = [],
+                History = []
+            };
+        }
+
         // Try to get workflow info, but don't fail if columns don't exist yet
         WeekInfo? weekInfo = null;
         try
@@ -148,8 +277,19 @@ LEFT JOIN planning_assignments a ON a.planning_week_id = w.id;";
             // Workflow columns don't exist yet - migration needed
             Console.WriteLine("âš ï¸  Workflow columns not found in database. Run migration script: Backend/scripts/add_workflow_columns_to_planning.sql");
         }
-        
-        var assignments = await GetAssignmentsAsync(connection, weekId);
+
+        // Quand un poleId est fourni (Chef de Pôle), charger les affectations de TOUS les services du pôle
+        // pour que le Chef de Pôle voie qui est planifié quel que soit le service sélectionné.
+        IReadOnlyList<PlanningAssignment> assignments;
+        if (poleId.HasValue)
+        {
+            assignments = await GetAssignmentsByPoleAsync(connection, poleId.Value, start);
+        }
+        else
+        {
+            assignments = await GetAssignmentsAsync(connection, weekId);
+        }
+
         var personnel = await GetPersonnelByServiceAsync(connection, serviceId, poleId, equipeId, userId);
         var conflicts = DetectConflicts(assignments);
 
@@ -166,7 +306,7 @@ LEFT JOIN planning_assignments a ON a.planning_week_id = w.id;";
             SubmittedBy = null,
             SubmittedAt = weekInfo?.WorkflowSubmittedAt,
             Assignments = assignments.ToList(),
-            Personnel = personnel,
+            Personnel = personnel.ToList(),
             Rules = DefaultRules(),
             Conflicts = conflicts.ToList(),
             History =
@@ -228,10 +368,16 @@ ON DUPLICATE KEY UPDATE
         cmd.Parameters.AddWithValue("@updatedAt", now);
         await cmd.ExecuteNonQueryAsync();
 
-        await SyncPlanningTableAsync(connection);
+        // Sync uniquement la semaine concernée pour éviter les doublons et le mélange de service_id
+        await SyncPlanningTableAsync(connection, weekId: weekId);
 
         assignment.CreatedAt ??= now;
         assignment.UpdatedAt = now;
+
+        // Notifier l'agent si ses préférences le demandent
+        var weekLabel = $"Semaine du {start:dd/MM/yyyy}";
+        await NotifyPlanningModifiedAsync(connection, assignment.PersonnelId, serviceName, weekLabel);
+
         return assignment;
     }
 
@@ -258,7 +404,8 @@ WHERE planning_week_id = @weekId AND assignment_id = @assignmentId;";
         var deleted = await cmd.ExecuteNonQueryAsync() > 0;
         if (deleted)
         {
-            await SyncPlanningTableAsync(connection);
+            // Sync uniquement la semaine concernée pour éviter les doublons et le mélange de service_id
+            await SyncPlanningTableAsync(connection, weekId: weekId);
         }
 
         return deleted;
@@ -268,49 +415,79 @@ WHERE planning_week_id = @weekId AND assignment_id = @assignmentId;";
     {
         var (start, end) = NormalizePeriod(weekStart, weekEnd);
 
-        await using var connection = new MySqlConnection(_connectionString);
-        await connection.OpenAsync();
-        await using var tx = await connection.BeginTransactionAsync();
-
-        var weekId = await EnsureWeekAsync(connection, serviceId, serviceName, start, end, tx);
-
-        const string deleteSql = "DELETE FROM planning_assignments WHERE planning_week_id = @weekId;";
-        await using (var deleteCmd = new MySqlCommand(deleteSql, connection, tx))
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            deleteCmd.Parameters.AddWithValue("@weekId", weekId);
-            await deleteCmd.ExecuteNonQueryAsync();
-        }
+            await using var connection = new MySqlConnection(_connectionString);
+            await connection.OpenAsync();
 
-        var now = DateTime.UtcNow;
-        const string insertSql = @"
+            try
+            {
+                await using var tx = await connection.BeginTransactionAsync();
+
+                var weekId = await EnsureWeekAsync(connection, serviceId, serviceName, start, end, tx);
+
+                const string deleteSql = "DELETE FROM planning_assignments WHERE planning_week_id = @weekId;";
+                await using (var deleteCmd = new MySqlCommand(deleteSql, connection, tx))
+                {
+                    deleteCmd.Parameters.AddWithValue("@weekId", weekId);
+                    await deleteCmd.ExecuteNonQueryAsync();
+                }
+
+                var now = DateTime.UtcNow;
+                const string insertSql = @"
 INSERT INTO planning_assignments (planning_week_id, assignment_id, personnel_id, day_index, shift_type, poste_id, poste_label, start_time, end_time, note, created_at, updated_at)
 VALUES (@weekId, @assignmentId, @personnelId, @dayIndex, @shiftType, @posteId, @posteLabel, @startTime, @endTime, @note, @createdAt, @updatedAt);";
 
-        foreach (var assignment in assignments)
-        {
-            var assignmentId = string.IsNullOrWhiteSpace(assignment.Id)
-                ? $"{assignment.PersonnelId}-{assignment.Day}"
-                : assignment.Id;
+                foreach (var assignment in assignments)
+                {
+                    var assignmentId = string.IsNullOrWhiteSpace(assignment.Id)
+                        ? $"{assignment.PersonnelId}-{assignment.Day}"
+                        : assignment.Id;
 
-            await using var cmd = new MySqlCommand(insertSql, connection, tx);
-            cmd.Parameters.AddWithValue("@weekId", weekId);
-            cmd.Parameters.AddWithValue("@assignmentId", assignmentId);
-            cmd.Parameters.AddWithValue("@personnelId", assignment.PersonnelId);
-            cmd.Parameters.AddWithValue("@dayIndex", assignment.Day);
-            cmd.Parameters.AddWithValue("@shiftType", assignment.ShiftType);
-            cmd.Parameters.AddWithValue("@posteId", (object?)assignment.PosteId ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@posteLabel", (object?)assignment.PosteLabel ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@startTime", (object?)assignment.StartTime ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@endTime", (object?)assignment.EndTime ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@note", (object?)assignment.Note ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@createdAt", assignment.CreatedAt ?? now);
-            cmd.Parameters.AddWithValue("@updatedAt", now);
-            await cmd.ExecuteNonQueryAsync();
+                    await using var cmd = new MySqlCommand(insertSql, connection, tx);
+                    cmd.Parameters.AddWithValue("@weekId", weekId);
+                    cmd.Parameters.AddWithValue("@assignmentId", assignmentId);
+                    cmd.Parameters.AddWithValue("@personnelId", assignment.PersonnelId);
+                    cmd.Parameters.AddWithValue("@dayIndex", assignment.Day);
+                    cmd.Parameters.AddWithValue("@shiftType", assignment.ShiftType);
+                    cmd.Parameters.AddWithValue("@posteId", (object?)assignment.PosteId ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@posteLabel", (object?)assignment.PosteLabel ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@startTime", (object?)assignment.StartTime ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@endTime", (object?)assignment.EndTime ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@note", (object?)assignment.Note ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@createdAt", assignment.CreatedAt ?? now);
+                    cmd.Parameters.AddWithValue("@updatedAt", now);
+                    await cmd.ExecuteNonQueryAsync();
+                }
+
+                // Sync uniquement la semaine concernée pour éviter les doublons et le mélange de service_id
+                await SyncPlanningTableAsync(connection, tx, weekId);
+
+                await tx.CommitAsync();
+
+                // Notifier chaque agent unique concerné (après commit, hors transaction)
+                var weekLabel = $"Semaine du {start:dd/MM/yyyy}";
+                var uniqueUsers = assignments
+                    .Select(a => a.PersonnelId)
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Distinct();
+
+                foreach (var uid in uniqueUsers)
+                {
+                    await NotifyPlanningModifiedAsync(connection, uid, serviceName, weekLabel);
+                }
+
+                return;
+            }
+            catch (MySqlException ex) when ((ex.Number == 1213 || ex.Number == 1205) && attempt < maxAttempts)
+            {
+                // Deadlock/lock wait timeout transitoire: backoff court puis retry.
+                await Task.Delay(120 * attempt);
+            }
         }
 
-        await SyncPlanningTableAsync(connection, tx);
-
-        await tx.CommitAsync();
+        throw new InvalidOperationException("Échec de sauvegarde du planning après plusieurs tentatives (deadlock persistant).");
     }
 
 

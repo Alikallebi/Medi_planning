@@ -18,6 +18,10 @@
                     <i class="pi pi-calendar icon-spaced"></i>
                     {{ weekLabel }}
                 </span>
+                <span class="auto-week-badge" *ngIf="autoSelectedWeek" [title]="autoSelectedWeekReason">
+                    <i class="pi pi-sync icon-spaced"></i>
+                    {{ autoSelectedWeekReason }}
+                </span>
             </div>
         </div>
         <div class="header-actions">
@@ -58,6 +62,28 @@
                 </div>
             </div>
 
+            <!-- Bannière : Planning en attente de validation -->
+            <div *ngIf="hasPlanning && isWorkflowPendingValidation" class="pending-validation-banner">
+                <div class="pending-validation-inner">
+                    <i class="pi pi-clock pending-icon"></i>
+                    <div class="pending-text">
+                        <strong>Planning en attente de validation</strong>
+                        <span>{{ pendingValidationMessage }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bannière : Planning rejeté -->
+            <div *ngIf="hasPlanning && planningWorkflowStatus === 'REJETE'" class="pending-validation-banner rejete">
+                <div class="pending-validation-inner">
+                    <i class="pi pi-times-circle rejete-icon"></i>
+                    <div class="pending-text">
+                        <strong>Planning rejeté</strong>
+                        <span>Ce planning a été rejeté. Veuillez corriger et resoumettre.</span>
+                    </div>
+                </div>
+            </div>
+
             <!-- Planning Card -->
             <div class="card planning-card" *ngIf="hasPlanning">
                 <div class="card-header">
@@ -65,164 +91,109 @@
                         <i class="pi pi-calendar-clock"></i>
                         Planning du Service {{ serviceLabel }}
                     </h3>
-                    <div class="planning-filters">
-                        <span class="filter-chip active">Tous</span>
-                        <span class="filter-chip">Médecins</span>
-                        <span class="filter-chip">Infirmiers</span>
-                        <span class="filter-chip">Astreintes</span>
-                    </div>
-                </div>
-
-                <div class="planning-grid-container">
-                    <div class="planning-grid">
-                        <!-- Header -->
-                        <div class="planning-cell header">Personnel</div>
-                        <div class="planning-cell header" *ngFor="let day of planningDays">
-                            {{ day }}<br>
-                            <span class="day-date">{{ getDayDate(day) }}</span>
-                        </div>
-
-                        <!-- Rows -->
-                        <ng-container *ngFor="let row of planningRows">
-                            <div class="planning-cell employee-info">
-                                <span class="employee-name">{{ row.name }}</span>
-                                <span class="employee-role">{{ row.role }}</span>
-                                <span class="employee-specialty">{{ row.specialty }}</span>
-                            </div>
-                            <div class="planning-cell" *ngFor="let cell of row.cells">
-                                <div *ngIf="cell.status" class="shift" [ngClass]="getStatusClass(cell.status)">
-                                    <span class="shift-label">{{ getStatusLabel(cell.status) }}</span>
-                                    <span *ngIf="cell.note" class="shift-note">{{ cell.note }}</span>
-                                    <span *ngIf="cell.conflictWith" class="shift-badge">
-                                        <i class="pi pi-exclamation-triangle"></i>
-                                    </span>
-                                </div>
-                                <div *ngIf="!cell.status" class="shift shift-repos">
-                                    <span>Repos</span>
-                                </div>
-                            </div>
-                        </ng-container>
-                    </div>
-                </div>
-
-                <div class="planning-legend">
-                    <span class="legend-item">
-                        <i class="legend-dot legend-jour"></i>
-                        Jour
-                    </span>
-                    <span class="legend-item">
-                        <i class="legend-dot legend-nuit"></i>
-                        Nuit
-                    </span>
-                    <span class="legend-item">
-                        <i class="legend-dot legend-garde"></i>
-                        Garde
-                    </span>
-                    <span class="legend-item">
-                        <i class="legend-dot legend-astreinte"></i>
-                        Astreinte
-                    </span>
-                    <span class="legend-item">
-                        <i class="legend-dot legend-conflit"></i>
-                        Conflit
-                    </span>
-                    <span class="legend-item">
-                        <i class="legend-dot legend-conges"></i>
-                        Congés
-                    </span>
-                </div>
-            </div>
-
-            <!-- Notifications Card -->
-            <div class="card notifications-card">
-                <div class="card-header">
-                    <h3>
-                        <i class="pi pi-bell"></i>
-                        Notifications
-                        <span class="card-badge" *ngIf="getUnreadNotificationsCount() > 0">
-                            {{ getUnreadNotificationsCount() }} nouvelle(s)
+                    <div class="planning-meta-badges">
+                        <span class="planning-meta-badge period" *ngIf="planningPeriodTypeLabel">
+                            <i class="pi pi-calendar"></i>
+                            {{ planningPeriodTypeLabel }}
                         </span>
-                    </h3>
-                    <button class="action-button action-compact" (click)="viewAllNotifications()">
-                        <i class="pi pi-ellipsis-h"></i>
-                    </button>
+                        <span class="planning-meta-badge workflow" *ngIf="planningWorkflowLabel">
+                            <i class="pi pi-sitemap"></i>
+                            {{ planningWorkflowLabel }}
+                        </span>
+                    </div>
+                    <!-- Filtres visibles seulement si planning approuvé -->
+                    <div class="planning-filters" *ngIf="planningApprovedBySuperAdmin">
+                        <button
+                            type="button"
+                            class="filter-chip"
+                            *ngFor="let f of availableFilters"
+                            [class.active]="dashboardFilter === f.key"
+                            (click)="setDashboardFilter(f.key)">
+                            {{ f.label }}
+                            <span class="filter-chip-count" *ngIf="f.key !== 'all'">{{ f.count }}</span>
+                        </button>
+                    </div>
                 </div>
 
-                <ul class="notification-list">
-                    <li class="notification-item" *ngFor="let item of notifications">
-                        <div class="notification-icon" [ngClass]="item.type">
-                            <i [class]="getNotificationIcon(item.type)"></i>
+                <!-- Message d'attente d'approbation super admin -->
+                <div class="not-approved-banner" *ngIf="!planningApprovedBySuperAdmin">
+                    <div class="not-approved-inner">
+                        <i class="pi pi-lock not-approved-icon"></i>
+                        <div class="not-approved-text">
+                            <strong>Planning en attente d'approbation</strong>
+                            <span>{{ approvalWaitingMessage }}</span>
+                            <span class="not-approved-hint">Le tableau de planning sera affiché une fois le planning approuvé par le Super Administrateur.</span>
                         </div>
-                        <div class="notification-content">
-                            <span class="notification-title">{{ item.title }}</span>
-                            <span class="notification-sub">{{ item.subtitle }}</span>
-                            <span class="notification-time">{{ item.time }}</span>
-                            <div class="notification-actions" *ngIf="item.actionable">
-                                <button class="notification-action" (click)="handleNotificationAction(item)">
-                                    {{ item.actionLabel }}
-                                </button>
+                    </div>
+                </div>
+
+                <!-- Grille du planning (visible seulement après approbation super admin) -->
+                <ng-container *ngIf="planningApprovedBySuperAdmin">
+                    <div class="planning-grid-container">
+                        <div class="planning-grid">
+                            <!-- Header -->
+                            <div class="planning-cell header">Personnel</div>
+                            <div class="planning-cell header" *ngFor="let day of planningDays">
+                                {{ day }}<br>
+                                <span class="day-date">{{ getDayDate(day) }}</span>
                             </div>
+
+                            <!-- Rows -->
+                            <ng-container *ngFor="let row of filteredPlanningRows">
+                                <div class="planning-cell employee-info">
+                                    <span class="employee-name">{{ row.name }}</span>
+                                    <span class="employee-role">{{ row.role }}</span>
+                                    <span class="employee-specialty">{{ row.specialty }}</span>
+                                </div>
+                                <div class="planning-cell" *ngFor="let cell of row.cells">
+                                    <div *ngIf="cell.status" class="shift" [ngClass]="getStatusClass(cell.status)">
+                                        <span class="shift-label">{{ getStatusLabel(cell.status) }}</span>
+                                        <span *ngIf="cell.note" class="shift-note">{{ cell.note }}</span>
+                                        <span *ngIf="cell.conflictWith" class="shift-badge">
+                                            <i class="pi pi-exclamation-triangle"></i>
+                                        </span>
+                                    </div>
+                                    <div *ngIf="!cell.status" class="shift shift-repos">
+                                        <span>Repos</span>
+                                    </div>
+                                </div>
+                            </ng-container>
                         </div>
-                    </li>
-                </ul>
+                    </div>
+
+                    <div class="planning-legend">
+                        <span class="legend-item">
+                            <i class="legend-dot legend-jour"></i>
+                            Jour
+                        </span>
+                        <span class="legend-item">
+                            <i class="legend-dot legend-nuit"></i>
+                            Nuit
+                        </span>
+                        <span class="legend-item">
+                            <i class="legend-dot legend-garde"></i>
+                            Garde
+                        </span>
+                        <span class="legend-item">
+                            <i class="legend-dot legend-astreinte"></i>
+                            Astreinte
+                        </span>
+                        <span class="legend-item">
+                            <i class="legend-dot legend-conflit"></i>
+                            Conflit
+                        </span>
+                        <span class="legend-item">
+                            <i class="legend-dot legend-conges"></i>
+                            Congés
+                        </span>
+                    </div>
+                </ng-container>
             </div>
+
         </div>
 
         <!-- Sidebar -->
         <div class="dashboard-side">
-            <!-- Stats Card -->
-            <div class="card stats-card">
-                <div class="card-header">
-                    <h3>
-                        <i class="pi pi-chart-bar"></i>
-                        Statistiques clés
-                    </h3>
-                    <button class="action-button action-compact">
-                        <i class="pi pi-refresh"></i>
-                    </button>
-                </div>
-
-                <div class="stats-grid">
-                    <div class="stat-item" *ngFor="let stat of stats">
-                        <div class="stat-header">
-                            <div class="stat-icon" [ngStyle]="{'background': stat.color}">
-                                <i [class]="stat.icon"></i>
-                            </div>
-                            <span class="stat-trend" [ngClass]="'trend-' + stat.trend">
-                                <i [class]="getTrendIcon(stat.trend)"></i>
-                                <span *ngIf="stat.trendValue"> {{ stat.trendValue }}%</span>
-                            </span>
-                        </div>
-                        <div class="stat-value-container">
-                            <span class="stat-value">{{ stat.value }}%</span>
-                            <span class="stat-target">/ {{ stat.target }}%</span>
-                        </div>
-                        <div class="stat-label">{{ stat.label }}</div>
-                        <div class="stat-sub">{{ stat.subLabel }}</div>
-                    </div>
-                </div>
-
-                <!-- Mini stats supplémentaires -->
-                <div class="mini-stats-grid mini-stats-top">
-                    <div class="mini-stat">
-                        <div class="mini-stat-value">{{ conflictCount }}</div>
-                        <div class="mini-stat-label">Conflits</div>
-                    </div>
-                    <div class="mini-stat">
-                        <div class="mini-stat-value">{{ pendingValidations }}</div>
-                        <div class="mini-stat-label">Validations</div>
-                    </div>
-                    <div class="mini-stat">
-                        <div class="mini-stat-value">{{ openPositions }}</div>
-                        <div class="mini-stat-label">Postes ouverts</div>
-                    </div>
-                    <div class="mini-stat">
-                        <div class="mini-stat-value">{{ occupancyRate }}%</div>
-                        <div class="mini-stat-label">Occupation</div>
-                    </div>
-                </div>
-            </div>
-
             <!-- Disponibilités -->
             <div class="card">
                 <div class="card-header">
@@ -238,43 +209,6 @@
                         <span class="availability-info">{{ avail.nextAvailable }}</span>
                     </li>
                 </ul>
-            </div>
-
-            <!-- AI Suggestions Card -->
-            <div class="card ai-card">
-                <div class="card-header">
-                    <h3>
-                        <i class="pi pi-lightbulb warning-icon"></i>
-                        Suggestions IA
-                    </h3>
-                    <span class="card-badge">{{ getHighImpactSuggestions().length }} prioritaires</span>
-                </div>
-
-                <ul class="ai-list">
-                    <li class="ai-item" *ngFor="let suggestion of suggestions">
-                        <div class="ai-icon" [ngClass]="suggestion.category">
-                            <i [class]="getSuggestionIcon(suggestion.category)"></i>
-                        </div>
-                        <div class="ai-content">
-                            <div class="ai-text">{{ suggestion.text }}</div>
-                            <div class="ai-badges">
-                                <span class="impact-badge" [ngClass]="'impact-' + suggestion.impact">
-                                    {{ suggestion.impact | titlecase }}
-                                </span>
-                            </div>
-                        </div>
-                        <div class="ai-actions" *ngIf="suggestion.actionable">
-                            <button class="apply-btn" (click)="applySuggestion(suggestion.id)">
-                                Appliquer
-                            </button>
-                        </div>
-                    </li>
-                </ul>
-
-                <button class="optimize-button" (click)="optimizeSchedule()">
-                    <i class="pi pi-sync"></i>
-                    Optimiser le planning
-                </button>
             </div>
 
             <!-- Workflow Card -->

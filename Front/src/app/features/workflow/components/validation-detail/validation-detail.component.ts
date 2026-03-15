@@ -49,6 +49,7 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
     showApprobationModal = false;
     showRejetModal = false;
     showDemandeModal = false;
+    showPlanningModal = false;
 
     constructor(
         private readonly route: ActivatedRoute,
@@ -142,7 +143,7 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
             return String(this.planning.serviceId) === String(this.userContext.serviceId);
         }
 
-        if (role === 'chef-pole' || role === 'validateur-rh' || role === 'planificateur-urgence' || role === 'superviseur-internes') {
+        if (role === 'chef-pole' || role === 'validateur-rh' || role === 'planificateur-rh' || role === 'planificateur-urgence' || role === 'superviseur-internes') {
             // Pour ces rôles, permettre l'accès pour l'instant
             // TODO: Ajouter les propriétés manquantes au modèle PlanningWorkflow (poleId, serviceType, type)
             return true;
@@ -261,13 +262,18 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
         this.isActionLoading = true;
         const commentaire = (payload.commentaire || this.actionComment || '').trim();
 
-        this.workflowService.approuverEtape(planningId, commentaire).subscribe({
+        this.workflowService.approuverEtape(
+            planningId,
+            commentaire,
+            payload.notifierCreateur,
+            payload.notifierAutresValidateurs
+        ).subscribe({
             next: () => {
                 this.notification.success(WORKFLOW_MESSAGES.SUCCESS.APPROBATION);
+                this.isActionLoading = false;
                 this.closeModals();
                 this.actionComment = '';
                 this.loadPlanning(`${planningId}`);
-                this.isActionLoading = false;
             },
             error: () => {
                 this.notification.error(WORKFLOW_MESSAGES.ERROR.VALIDATION);
@@ -288,9 +294,9 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
         this.workflowService.rejeterPlanning(planningId, payload.motif, payload.commentaire).subscribe({
             next: () => {
                 this.notification.warning(WORKFLOW_MESSAGES.SUCCESS.REJET);
+                this.isActionLoading = false;
                 this.closeModals();
                 this.loadPlanning(`${planningId}`);
-                this.isActionLoading = false;
             },
             error: () => {
                 this.notification.error('Erreur lors du rejet');
@@ -311,9 +317,9 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
         this.workflowService.demanderModification(planningId, payload.instructions).subscribe({
             next: () => {
                 this.notification.info('Demande de modification envoyée');
+                this.isActionLoading = false;
                 this.closeModals();
                 this.loadPlanning(`${planningId}`);
-                this.isActionLoading = false;
             },
             error: () => {
                 this.notification.error('Erreur lors de la demande de modification');
@@ -333,13 +339,105 @@ export class ValidationDetailComponent implements OnInit, OnDestroy {
     }
 
     ouvrirPlanningComplet(): void {
-        if (!this.planning) {
-            return;
+        this.showPlanningModal = true;
+    }
+
+    fermerPlanningModal(): void {
+        this.showPlanningModal = false;
+    }
+
+    readonly planningModalDays = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+
+    planningModalDayDateLabel(dayIndex: number): string {
+        if (!this.planning?.weekStart || dayIndex < 0) {
+            return '';
         }
 
-        this.router.navigate(['/pages/planning'], {
-            queryParams: { planningId: this.planning.id }
+        const date = new Date(this.planning.weekStart);
+        date.setHours(0, 0, 0, 0);
+        date.setDate(date.getDate() + dayIndex);
+        return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    }
+
+    private readonly avatarPalette = [
+        'linear-gradient(135deg, #3b82f6, #6366f1)',
+        'linear-gradient(135deg, #10b981, #059669)',
+        'linear-gradient(135deg, #f59e0b, #d97706)',
+        'linear-gradient(135deg, #8b5cf6, #7c3aed)',
+        'linear-gradient(135deg, #ef4444, #dc2626)',
+        'linear-gradient(135deg, #06b6d4, #0891b2)',
+        'linear-gradient(135deg, #ec4899, #db2777)',
+        'linear-gradient(135deg, #14b8a6, #0d9488)',
+    ];
+
+    /** Lignes du planning modal : une ligne par personnel, avec ses affectations par jour */
+    get planningModalRows(): { id: string; nom: string; prenom: string; initials: string; avatarColor: string; assignments: (any | null)[] }[] {
+        const personnel = (this.planning as any)?.personnel as { id: string; nom: string; prenom: string }[] | undefined;
+        const assignments = this.planning?.assignments || [];
+
+        const seen = new Set<string>();
+        const rows: { id: string; nom: string; prenom: string; initials: string; avatarColor: string; assignments: (any | null)[] }[] = [];
+
+        assignments.forEach((a: any) => {
+            if (!seen.has(String(a.personnelId))) {
+                seen.add(String(a.personnelId));
+                const found = personnel?.find(p => String(p.id) === String(a.personnelId));
+                const nom    = found?.nom    ?? '';
+                const prenom = found?.prenom ?? '';
+                const initials = ((prenom[0] ?? '') + (nom[0] ?? '')).toUpperCase() || '?';
+                const avatarColor = this.avatarPalette[rows.length % this.avatarPalette.length];
+                rows.push({ id: String(a.personnelId), nom, prenom, initials, avatarColor, assignments: Array(7).fill(null) });
+            }
         });
+
+        assignments.forEach((a: any) => {
+            const row = rows.find(r => r.id === String(a.personnelId));
+            if (row && a.day >= 0 && a.day <= 6) {
+                row.assignments[a.day] = a;
+            }
+        });
+
+        return rows;
+    }
+
+    get planningModalWeekLabel(): string {
+        if (!this.planning?.weekStart) { return ''; }
+        const d = new Date(this.planning.weekStart);
+        const end = new Date(d);
+        end.setDate(end.getDate() + 6);
+        const fmt = (dt: Date) => dt.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        return `${fmt(d)} au ${fmt(end)}`;
+    }
+
+    get planningModalStatusClass(): string {
+        const s = this.planning?.workflowStatus as string | undefined;
+        if (s === 'VALIDE') { return 'badge-valide'; }
+        if (s === 'REJETE') { return 'badge-rejete'; }
+        if (s === 'EN_ATTENTE_VALIDATION' || s === 'EN_ATTENTE_VALIDATION_RH') { return 'badge-attente'; }
+        return 'badge-brouillon';
+    }
+
+    getPersonnelName(personnelId: string): string {
+        const personnel = (this.planning as any)?.personnel as { id: string; nom: string; prenom: string }[] | undefined;
+        const found = personnel?.find(p => String(p.id) === String(personnelId));
+        if (!found) { return personnelId; }
+        return `${found.prenom ?? ''} ${found.nom ?? ''}`.trim() || personnelId;
+    }
+
+    shiftLabel(shiftType: string): string {
+        const map: Record<string, string> = {
+            jour: 'Jour', nuit: 'Nuit', garde: 'Garde',
+            astreinte: 'Astreinte', conges: 'Congés', formation: 'Formation'
+        };
+        return map[shiftType] ?? shiftType;
+    }
+
+    shiftIcon(shiftType: string): string {
+        const icons: Record<string, string> = {
+            jour: '☀️', nuit: '🌙', garde: '🏥',
+            astreinte: '📟', conges: '🌴', formation: '📚'
+        };
+        return icons[shiftType] ?? '📋';
     }
 
     exporterPdf(): void {

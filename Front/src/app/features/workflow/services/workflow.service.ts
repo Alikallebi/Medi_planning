@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable, forkJoin, of, throwError } from 'rxjs';
 import { catchError, map, shareReplay, switchMap, tap } from 'rxjs/operators';
@@ -78,6 +78,18 @@ export class WorkflowService {
     private auditEventTypesCache$: Observable<AuditTrailEventType[]> | null = null;
 
     constructor(private readonly http: HttpClient) {}
+
+    /** Retourne les en-têtes HTTP avec l'identifiant de l'utilisateur courant. */
+    private getAuthHeaders(): HttpHeaders {
+        const userId = localStorage.getItem('idUser') || '0';
+        const nom = localStorage.getItem('nom') || '';
+        const prenom = localStorage.getItem('prenom') || '';
+        const userName = `${prenom} ${nom}`.trim() || 'Utilisateur';
+        return new HttpHeaders({
+            'X-User-Id': userId,
+            'X-User-Name': userName
+        });
+    }
 
     /**
      * Récupère toutes les configurations de workflow.
@@ -159,8 +171,18 @@ export class WorkflowService {
      * Soumet un planning pour validation.
      */
     soumettrePlanning(planningId: number, message?: string): Observable<PlanningWorkflow> {
+        const userId = Number(localStorage.getItem('idUser') || '0');
+        const nom = localStorage.getItem('nom') || '';
+        const prenom = localStorage.getItem('prenom') || '';
+        const userName = `${prenom} ${nom}`.trim() || 'Utilisateur';
+
         return this.http
-            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/soumettre`, { message })
+            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/soumettre`, {
+                message,
+                userId,
+                userName
+            },
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -169,7 +191,8 @@ export class WorkflowService {
      */
     getMesSoumissions(): Observable<PlanningWorkflow[]> {
         return this.http
-            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/mes-soumissions`)
+            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/mes-soumissions`,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -187,7 +210,8 @@ export class WorkflowService {
      */
     getPlanningsAValider(): Observable<PlanningWorkflow[]> {
         return this.http
-            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/en-attente`)
+            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/en-attente`,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -224,6 +248,7 @@ export class WorkflowService {
                 break;
                 
             case 'validateur-rh':
+            case 'planificateur-rh':
                 // RH valide généralement l'étape 2 ou 3 selon config
                 params = params.set('etapeType', 'RH');
                 break;
@@ -247,7 +272,8 @@ export class WorkflowService {
         }
         
         return this.http
-            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/en-attente`, { params })
+            .get<PlanningWorkflow[]>(`${this.apiUrl}/plannings/en-attente`,
+                { params, headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -283,45 +309,26 @@ export class WorkflowService {
 
     /**
      * Récupère les données complètes d'un planning en validation.
-     * Fallback basé sur les endpoints existants du module workflow.
+     * Appelle directement l'endpoint MySQL qui retourne planning + historique + étapes.
      */
     getPlanningWithWorkflow(planningId: string): Observable<WorkflowPlanningDetail> {
-        return this.getPlanningsAValider().pipe(
-            map(plannings => (plannings || []).find(item => `${item.id}` === `${planningId}`) ?? null),
-            switchMap((planning) => {
-                if (!planning) {
-                    return throwError(() => new Error('Planning introuvable dans la file de validation.'));
-                }
-
-                const serviceId = Number(planning.serviceId);
-                const config$ = Number.isFinite(serviceId)
-                    ? this.getWorkflowConfigByService(serviceId).pipe(catchError(() => of(null)))
-                    : of(null);
-
-                const planningNumericId = Number(planning.id);
-                const audit$ = Number.isFinite(planningNumericId)
-                    ? this.getAuditTrail(planningNumericId).pipe(catchError(() => of([] as AuditEvent[])))
-                    : of([] as AuditEvent[]);
-
-                return forkJoin({
-                    config: config$,
-                    audit: audit$
-                }).pipe(
-                    map(({ config, audit }) => {
-                        const etapes = config?.steps ?? this.getDefaultEtapes();
-                        const historique = this.mergeHistorique(planning, audit);
-
-                        return {
-                            planning,
-                            validationStatus: planning.workflowStatus,
-                            historique,
-                            etapes
-                        } as WorkflowPlanningDetail;
-                    })
-                );
-            }),
-            catchError(this.handleError)
-        );
+        return this.http
+            .get<any>(`${this.apiUrl}/plannings/${planningId}`,
+                { headers: this.getAuthHeaders() })
+            .pipe(
+                map((data: any) => {
+                    if (!data || !data.planning) {
+                        throw new Error('Planning introuvable.');
+                    }
+                    return {
+                        planning: data.planning as PlanningWorkflow,
+                        validationStatus: data.validationStatus as ValidationStatus,
+                        historique: (data.historique || []) as ValidationHistoryItem[],
+                        etapes: (data.etapes || []) as WorkflowEtape[]
+                    } as WorkflowPlanningDetail;
+                }),
+                catchError(this.handleError)
+            );
     }
 
     /**
@@ -361,10 +368,16 @@ export class WorkflowService {
     /**
      * Approuve l'étape courante de validation.
      */
-    approuverEtape(planningId: number, commentaire?: string): Observable<PlanningWorkflow> {
-        const payload: ApprobationDTO = { planningId, commentaire };
+    approuverEtape(
+        planningId: number,
+        commentaire?: string,
+        notifierCreateur = true,
+        notifierAutresValidateurs = true
+    ): Observable<PlanningWorkflow> {
+        const payload: ApprobationDTO = { planningId, commentaire, notifierCreateur, notifierAutresValidateurs };
         return this.http
-            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/approuver`, payload)
+            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/approuver`, payload,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -374,7 +387,8 @@ export class WorkflowService {
     rejeterPlanning(planningId: number, motif: string, commentaire: string): Observable<PlanningWorkflow> {
         const payload: RejetDTO = { planningId, motif, commentaire };
         return this.http
-            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/rejeter`, payload)
+            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/rejeter`, payload,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -382,9 +396,10 @@ export class WorkflowService {
      * Demande des modifications sur un planning.
      */
     demanderModification(planningId: number, commentaire: string): Observable<PlanningWorkflow> {
-        const payload: DemandeModificationDTO = { planningId, commentaire };
+        const payload: DemandeModificationDTO = { planningId, commentaire, instructions: commentaire };
         return this.http
-            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/demander-modification`, payload)
+            .post<PlanningWorkflow>(`${this.apiUrl}/plannings/${planningId}/demander-modification`, payload,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -442,7 +457,8 @@ export class WorkflowService {
      */
     getMesNotifications(): Observable<Notification[]> {
         return this.http
-            .get<Notification[]>(`${this.apiUrl}/notifications`)
+            .get<Notification[]>(`${this.apiUrl}/notifications`,
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -451,7 +467,8 @@ export class WorkflowService {
      */
     marquerCommeLue(notificationId: number): Observable<void> {
         return this.http
-            .post<void>(`${this.apiUrl}/notifications/${notificationId}/read`, {})
+            .post<void>(`${this.apiUrl}/notifications/${notificationId}/read`, {},
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -460,7 +477,8 @@ export class WorkflowService {
      */
     marquerToutesCommeLues(): Observable<void> {
         return this.http
-            .post<void>(`${this.apiUrl}/notifications/read-all`, {})
+            .post<void>(`${this.apiUrl}/notifications/read-all`, {},
+                { headers: this.getAuthHeaders() })
             .pipe(catchError(this.handleError));
     }
 
@@ -469,7 +487,8 @@ export class WorkflowService {
      */
     getNonLuesCount(): Observable<number> {
         return this.http
-            .get<{ count: number }>(`${this.apiUrl}/notifications/unread-count`)
+            .get<{ count: number }>(`${this.apiUrl}/notifications/unread-count`,
+                { headers: this.getAuthHeaders() })
             .pipe(
                 map(result => result?.count ?? 0),
                 catchError(this.handleError)

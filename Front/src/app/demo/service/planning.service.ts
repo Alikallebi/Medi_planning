@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
-import { Assignment, Conflict, PlanningData, PlanningHistoryEntry, Personnel, PlanningStats, PlanningVersion, Rule } from '../api/planning.models';
+import { Assignment, Conflict, PlanningData, PlanningHistoryEntry, Personnel, PlanningStats, PlanningVersion, Rule, ShiftType } from '../api/planning.models';
 import { ConflictDetectionService } from './conflict-detection.service';
 import { PerimeterService, PerimeterFilter } from './perimeter.service';
 import { environment } from 'src/environments/environment';
@@ -235,6 +235,26 @@ export class PlanningService {
         );
     }
 
+    /** Sauvegarde directe sans passer par le cache (utilis\u00e9 pour la propagation en mode mois/p\u00e9riode). */
+    replaceAssignmentsRaw(serviceId: string, serviceName: string, weekStart: Date, weekEnd: Date, assignments: Assignment[]): Observable<void> {
+        return this.http.put<void>(`${this.apiUrl}/assignments`, {
+            serviceId,
+            serviceName,
+            weekStart: this.toIsoDate(weekStart),
+            weekEnd: this.toIsoDate(weekEnd),
+            assignments
+        });
+    }
+    /** Valide + sauvegarde une semaine spécifique directement (sans passer par le cache). Utilisé pour la validation multi-semaines en mode mois/période. */
+    validateWeekRaw(serviceId: string, serviceName: string, weekStart: Date, weekEnd: Date, assignments: Assignment[]): Observable<{ valid: boolean; conflicts: Conflict[] }> {
+        return this.http.post<{ valid: boolean; conflicts: Conflict[] }>(`${this.apiUrl}/validate`, {
+            serviceId,
+            serviceName,
+            weekStart: this.toIsoDate(weekStart),
+            weekEnd: this.toIsoDate(weekEnd),
+            assignments
+        });
+    }
     replacePersonnel(planningId: string, personnel: Personnel[], actionLabel: string): Observable<void> {
         const planning = this.getById(planningId);
         if (!planning) {
@@ -319,7 +339,7 @@ export class PlanningService {
     }
 
     saveVersion(payload: SavePlanningVersionPayload): Observable<PlanningVersion> {
-        return this.http.post<PlanningVersion>(`${this.apiUrl}/versions`, {
+        return this.http.post<any>(`${this.apiUrl}/versions`, {
             serviceId: payload.serviceId,
             serviceName: payload.serviceName,
             weekStart: this.toIsoDate(payload.weekStart),
@@ -328,10 +348,19 @@ export class PlanningService {
             comment: payload.comment,
             assignmentsCount: payload.assignmentsCount
         }).pipe(
-            map(version => ({
-                ...version,
-                createdAt: new Date(version.createdAt)
-            }))
+            map(version => {
+                const createdAt = this.toValidDate(version?.createdAt);
+                const id = String(version?.id ?? version?.versionId ?? `${payload.serviceId}-${Date.now()}`);
+                const rawLabel = version?.versionLabel ?? version?.version ?? 'V1';
+
+                return {
+                    id,
+                    versionLabel: String(rawLabel),
+                    createdAt,
+                    author: String(version?.author ?? payload.author ?? localStorage.getItem('nom') ?? 'Gestionnaire'),
+                    assignmentsCount: Number(version?.assignmentsCount ?? payload.assignmentsCount ?? 0)
+                } as PlanningVersion;
+            })
         );
     }
 
@@ -344,9 +373,14 @@ export class PlanningService {
         return this.http.get<PlanningVersion[]>(`${this.apiUrl}/versions`, { params }).pipe(
             map(items => (items || []).map(item => ({
                 ...item,
-                createdAt: new Date(item.createdAt)
+                createdAt: this.toValidDate(item.createdAt)
             })))
         );
+    }
+
+    private toValidDate(value: unknown): Date {
+        const parsed = new Date(value as any);
+        return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
     }
 
     private getById(planningId: string): PlanningData | null {
@@ -386,9 +420,15 @@ export class PlanningService {
     }
 
     private parsePlanningId(planningId: string): { serviceId: string; weekStart: string } {
-        const match = planningId.match(/^(.*)-(\d{4}-\d{2}-\d{2})$/);
+        // Accept both yyyy-MM-dd (ISO) and yyyyMMdd (backend BuildPlanningId format)
+        const match = planningId.match(/^(.*?)-(\d{4}-\d{2}-\d{2}|\d{8})$/);
         if (match) {
-            return { serviceId: match[1], weekStart: match[2] };
+            const rawDate = match[2];
+            // Normalize yyyyMMdd → yyyy-MM-dd
+            const weekStart = rawDate.length === 8
+                ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+                : rawDate;
+            return { serviceId: match[1], weekStart };
         }
 
         const current = this.currentPlanningSubject.value;
@@ -401,7 +441,11 @@ export class PlanningService {
     }
 
     private toIsoDate(date: Date): string {
-        return date.toISOString().split('T')[0];
+        // Utiliser les composantes locales pour éviter le décalage UTC (timezone UTC+1)
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
     }
 
     private downloadFile(fileName: string, content: string, mimeType: string): void {
@@ -440,11 +484,8 @@ export class PlanningService {
             serviceName: raw?.serviceName ?? serviceName,
             weekStart: normalizedStart,
             weekEnd: normalizedEnd,
-            assignments: (raw?.assignments || []).map((item: any) => ({
-                ...item,
-                createdAt: item.createdAt ? new Date(item.createdAt) : undefined,
-                updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined
-            })),
+            workflowStatus: raw?.workflowStatus ?? raw?.statut ?? undefined,
+            assignments: (raw?.assignments || []).map((item: any) => this.normalizeAssignment(item)),
             personnel: [],
             rules: (raw?.rules || []) as Rule[],
             conflicts: (raw?.conflicts || []) as Conflict[],
@@ -483,16 +524,57 @@ export class PlanningService {
             weekStart: new Date(raw.weekStart),
             weekEnd: new Date(raw.weekEnd),
             submittedAt: raw.submittedAt ? new Date(raw.submittedAt) : undefined,
-            assignments: (raw.assignments || []).map((item: any) => ({
-                ...item,
-                createdAt: item.createdAt ? new Date(item.createdAt) : undefined,
-                updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined
-            })),
+            assignments: (raw.assignments || []).map((item: any) => this.normalizeAssignment(item)),
             history: (raw.history || []).map((entry: any) => ({
                 ...entry,
                 at: entry.at ? new Date(entry.at) : new Date()
             }))
         } as PlanningData;
+    }
+
+    private normalizeAssignment(item: any): Assignment {
+        const normalizedShiftType = this.normalizeLoadedShiftType(item);
+        const isNonWorkingType = normalizedShiftType === 'repos' || normalizedShiftType === 'conges';
+
+        return {
+            ...item,
+            shiftType: normalizedShiftType,
+            posteLabel: isNonWorkingType
+                ? String(item.posteLabel ?? item.posteId ?? 'Congé / Repos')
+                : item.posteLabel,
+            startTime: isNonWorkingType ? undefined : item.startTime ?? undefined,
+            endTime: isNonWorkingType ? undefined : item.endTime ?? undefined,
+            createdAt: item.createdAt ? new Date(item.createdAt) : undefined,
+            updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined
+        };
+    }
+
+    private normalizeLoadedShiftType(item: any): ShiftType {
+        const shiftType = String(item?.shiftType ?? '').toLowerCase();
+        const posteId = String(item?.posteId ?? '').toLowerCase();
+        const posteLabel = String(item?.posteLabel ?? '').toLowerCase();
+        const combined = `${shiftType} ${posteId} ${posteLabel}`;
+
+        if (combined.includes('repos') || combined.includes('repo')) {
+            return 'repos';
+        }
+        if (combined.includes('conge')) {
+            return 'conges';
+        }
+        if (combined.includes('formation')) {
+            return 'formation';
+        }
+        if (combined.includes('astreinte')) {
+            return 'astreinte';
+        }
+        if (combined.includes('garde')) {
+            return 'garde';
+        }
+        if (combined.includes('nuit')) {
+            return 'nuit';
+        }
+
+        return 'jour';
     }
 
     submitPlanningToWorkflow(planningId: string, createdBy: string, createdById: string): Observable<any> {
@@ -530,6 +612,33 @@ export class PlanningService {
         );
     }
 
+    submitPlanningToWorkflowRaw(
+        serviceId: string,
+        serviceName: string,
+        weekStart: Date,
+        weekEnd: Date,
+        createdBy: string,
+        createdById: string,
+        assignments: Assignment[],
+        message?: string
+    ): Observable<any> {
+        const payload: any = {
+            serviceId,
+            serviceName,
+            weekStart: this.toIsoDate(weekStart),
+            weekEnd: this.toIsoDate(weekEnd),
+            createdBy,
+            createdById,
+            assignments
+        };
+
+        if (message) {
+            payload.message = message;
+        }
+
+        return this.http.post<any>(`${this.apiUrl}/submit`, payload);
+    }
+
     canSubmitPlanning(planningId: string): { canSubmit: boolean; reason?: string } {
         const planning = this.getById(planningId);
         
@@ -537,7 +646,9 @@ export class PlanningService {
             return { canSubmit: false, reason: 'Planning introuvable' };
         }
 
-        if (planning.workflowStatus && planning.workflowStatus !== 'BROUILLON') {
+        // BROUILLON et REJETE peuvent être (re-)soumis ; les autres statuts bloquent
+        const nonSubmittableStatuses = ['EN_ATTENTE_VALIDATION', 'EN_ATTENTE_VALIDATION_RH', 'VALIDE'];
+        if (planning.workflowStatus && nonSubmittableStatuses.includes(planning.workflowStatus)) {
             return { canSubmit: false, reason: `Planning déjà soumis (Statut: ${planning.workflowStatus})` };
         }
 

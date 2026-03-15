@@ -3,6 +3,7 @@ import { MessageService } from 'primeng/api';
 import { Menu } from 'primeng/menu';
 import { forkJoin } from 'rxjs';
 import { PosteService } from '../../../service/poste.service';
+import { RbacService } from 'src/app/demo/service/rbac.service';
 
 interface Poste {
     id?: number;
@@ -112,6 +113,7 @@ export class PosteComponent implements OnInit {
         { label: 'Nuit', value: 'nuit' },
         { label: 'Garde', value: 'garde' },
         { label: 'Astreinte', value: 'astreinte' },
+        { label: 'Repos', value: 'repos' },
         { label: 'Période de garde', value: 'periode' },
         { label: 'Autre', value: 'autre' }
     ];
@@ -153,6 +155,7 @@ export class PosteComponent implements OnInit {
         { label: 'Lune', value: '🌙' },
         { label: 'Hôpital', value: '🏥' },
         { label: 'Téléphone', value: '📞' },
+        { label: 'Repos', value: '🛌' },
         { label: 'Horloge', value: '⏰' },
         { label: 'Étoile', value: '⭐' },
         { label: 'Cloche', value: '🔔' },
@@ -176,7 +179,8 @@ export class PosteComponent implements OnInit {
 
     constructor(
         private messageService: MessageService,
-        private posteService: PosteService
+        private posteService: PosteService,
+        public rbac: RbacService
     ) {}
 
     ngOnInit() {
@@ -770,7 +774,15 @@ export class PosteComponent implements OnInit {
         };
     }
 
+    isNonWorkingType(type?: string): boolean {
+        return type === 'repos' || type === 'conges';
+    }
+
     calculateDuree(): number {
+        if (this.isNonWorkingType(this.currentPoste.type)) {
+            return 0;
+        }
+
         if (!this.currentPoste.heureDebutDate || !this.currentPoste.heureFinDate) {
             return 0;
         }
@@ -849,6 +861,10 @@ export class PosteComponent implements OnInit {
     }
 
     getTypeLabel(type: string): string {
+        if (type === 'repos' || type === 'conges') {
+            return 'Congé / Repos';
+        }
+
         const option = this.typePosteOptions.find(o => o.value === type);
         return option ? option.label : type;
     }

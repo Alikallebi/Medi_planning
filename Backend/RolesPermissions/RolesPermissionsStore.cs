@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS rbac_role_history (
 
             await SeedPermissionCatalogAsync(connection);
             await SeedRolesAsync(connection);
+            await EnsureDefaultRoleHierarchyAsync(connection);
             await SeedRoleUsersAsync(connection);
             await SeedHistoryAsync(connection);
         }
@@ -102,6 +103,8 @@ CREATE TABLE IF NOT EXISTS rbac_role_history (
             await connection.OpenAsync();
 
             var roles = new Dictionary<string, RoleDto>(StringComparer.OrdinalIgnoreCase);
+            var actualUsersByCanonicalRole = await GetActualUsersByCanonicalRoleAsync(connection);
+            var fallbackUsersByRoleId = await GetFallbackRoleUsersCountByRoleIdAsync(connection);
 
             const string sql = @"
 SELECT
@@ -116,11 +119,9 @@ SELECT
     r.is_active,
     r.created_at,
     r.updated_at,
-    COUNT(ru.id) AS users_count,
     rp.permission_id,
     rp.permission_level
 FROM rbac_roles r
-LEFT JOIN rbac_role_users ru ON ru.role_id = r.id
 LEFT JOIN rbac_role_permissions rp ON rp.role_id = r.id
 GROUP BY
     r.id, r.role_name, r.role_type, r.role_color, r.role_icon,
@@ -148,9 +149,19 @@ ORDER BY CASE r.role_type WHEN 'system' THEN 0 ELSE 1 END, r.role_name;";
                         IsActive = reader.GetBoolean("is_active"),
                         CreatedAt = reader.GetDateTime("created_at"),
                         UpdatedAt = reader.GetDateTime("updated_at"),
-                        UsersCount = reader.GetInt32("users_count"),
+                        UsersCount = 0,
                         Permissions = []
                     };
+
+                    var canonicalRoleName = ResolveRoleName(role.Name);
+                    if (actualUsersByCanonicalRole.TryGetValue(canonicalRoleName, out var actualUsersCount) && actualUsersCount > 0)
+                    {
+                        role.UsersCount = actualUsersCount;
+                    }
+                    else if (fallbackUsersByRoleId.TryGetValue(id, out var fallbackUsersCount))
+                    {
+                        role.UsersCount = fallbackUsersCount;
+                    }
 
                     roles[id] = role;
                 }
@@ -164,6 +175,48 @@ ORDER BY CASE r.role_type WHEN 'system' THEN 0 ELSE 1 END, r.role_name;";
             }
 
             return roles.Values.ToList();
+        }
+
+        private async Task<Dictionary<string, int>> GetActualUsersByCanonicalRoleAsync(MySqlConnection connection)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            const string sql = @"
+SELECT role, COUNT(*) AS total
+FROM staff_users
+WHERE actif = 1 AND role IS NOT NULL AND TRIM(role) <> ''
+GROUP BY role;";
+
+            await using var cmd = new MySqlCommand(sql, connection);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var rawRole = reader.GetString("role");
+                var canonicalRole = ResolveRoleName(rawRole);
+                var total = reader.GetInt32("total");
+                counts[canonicalRole] = (counts.GetValueOrDefault(canonicalRole) + total);
+            }
+
+            return counts;
+        }
+
+        private static async Task<Dictionary<string, int>> GetFallbackRoleUsersCountByRoleIdAsync(MySqlConnection connection)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            const string sql = @"
+SELECT role_id, COUNT(*) AS total
+FROM rbac_role_users
+GROUP BY role_id;";
+
+            await using var cmd = new MySqlCommand(sql, connection);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                counts[reader.GetString("role_id")] = reader.GetInt32("total");
+            }
+
+            return counts;
         }
 
         public async Task<RoleDto?> GetRoleByIdAsync(string roleId)

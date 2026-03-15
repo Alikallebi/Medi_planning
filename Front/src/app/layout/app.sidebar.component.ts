@@ -1,13 +1,16 @@
-import { Component, ElementRef } from '@angular/core';
+﻿import { Component, ElementRef, OnDestroy, ChangeDetectorRef } from '@angular/core';
 import { Router } from '@angular/router';
 import { UserService } from '../demo/service/staff.service';
+import { RbacService } from '../demo/service/rbac.service';
+import { Subscription } from 'rxjs';
 
 interface SidebarItem {
     label: string;
     icon: string;
     route?: string;
-    children?: SidebarItem[];
-    open?: boolean;
+    isTitle?: boolean;
+    permission?: string;
+    sectionPerms?: string[];
 }
 
 @Component({
@@ -15,94 +18,98 @@ interface SidebarItem {
     templateUrl: './app.sidebar.component.html',
     styleUrls: ['./app.sidebar.component.css']
 })
-export class AppSidebarComponent {
+export class AppSidebarComponent implements OnDestroy {
     isCollapsed = false;
+    private permSub?: Subscription;
 
-    mainNavigation: SidebarItem[] = [
-        { label: 'Tableau de bord', icon: 'pi pi-home', route: '/dashboard' },
-        { label: 'Planning', icon: 'pi pi-calendar', route: '/pages/planning' },
-        
-        { label: 'Personnel', icon: 'pi pi-id-card', route: '/pages/utilisateurs' }
+    // Listes brutes — source de vérité (toutes les pages)
+    private allMainNavigation: SidebarItem[] = [
+        { label: 'Tableau de bord', icon: 'pi pi-home',     route: '/dashboard',          permission: 'dashboard.view' },
+        { label: 'Planning',        icon: 'pi pi-calendar', route: '/pages/planning',     permission: 'planning.view' },
+        { label: 'Personnel',       icon: 'pi pi-id-card',  route: '/pages/utilisateurs', permission: 'personnel.view' }
     ];
 
-    dataManagement: SidebarItem[] = [
+    private allDataManagement: SidebarItem[] = [
         {
-            label: 'Workflow & Validation',
-            icon: 'pi pi-check-circle',
-            open: false,
-            children: [
-                { label: 'Boîte de validation', icon: 'pi pi-inbox', route: '/workflow/validation-inbox' },
-                { label: 'Tableau de bord Admin', icon: 'pi pi-chart-bar', route: '/workflow/admin-dashboard' },
-                { label: 'Piste d\'audit', icon: 'pi pi-file-edit', route: '/workflow/audit-trail' }
-            ]
+            label: 'Workflow & Validation', icon: 'pi pi-check-circle', isTitle: true,
+            sectionPerms: ['workflow.soumissions', 'workflow.inbox', 'workflow.admin-dashboard', 'workflow.audit']
         },
+        { label: 'Mes Soumissions',        icon: 'pi pi-send',      route: '/workflow/mes-soumissions',   permission: 'workflow.soumissions' },
+        { label: 'Boîte de validation',    icon: 'pi pi-inbox',     route: '/workflow/validation-inbox',  permission: 'workflow.inbox' },
+        { label: 'Tableau de bord Admin',  icon: 'pi pi-chart-bar', route: '/workflow/admin-dashboard',   permission: 'workflow.admin-dashboard' },
+        { label: 'Piste d\'audit',         icon: 'pi pi-file-edit', route: '/workflow/audit-trail',       permission: 'workflow.audit' },
         {
-            label: 'Référentiel clinique',
-            icon: 'pi pi-database',
-            open: true,
-            children: [
-                { label: 'Services médicaux', icon: 'pi pi-building', route: '/pages/services' },
-                
-                { label: 'Équipes', icon: 'pi pi-users', route: '/pages/pole' },
-                { label: 'Ressources', icon: 'pi pi-briefcase', route: '/pages/ressource' },
-                { label: 'Compétences', icon: 'pi pi-star', route: '/pages/competence' },
-                { label: 'Postes de travail', icon: 'pi pi-clock', route: '/pages/poste' }
-            ]
+            label: 'Référentiel clinique', icon: 'pi pi-database', isTitle: true,
+            sectionPerms: ['referentiel.services', 'referentiel.equipes', 'referentiel.competences', 'referentiel.postes']
         },
+        { label: 'Services médicaux',      icon: 'pi pi-building', route: '/pages/services',    permission: 'referentiel.services' },
+        { label: 'Équipes',                icon: 'pi pi-users',    route: '/pages/pole',         permission: 'referentiel.equipes' },
+        { label: 'Compétences',            icon: 'pi pi-star',     route: '/pages/competence',   permission: 'referentiel.competences' },
+        { label: 'Postes de travail',      icon: 'pi pi-clock',    route: '/pages/poste',        permission: 'referentiel.postes' },
         {
-            label: 'Planification',
-            icon: 'pi pi-calendar-plus',
-            open: false,
-            children: [
-                { label: 'Règles de planification', icon: 'pi pi-sliders-h', route: '/pages/regles' },
-                { label: 'Workflows', icon: 'pi pi-share-alt', route: '/pages/workflow-config' },
-                { label: 'Catégories', icon: 'pi pi-list', route: '/pages/categorie' }
-            ]
+            label: 'Planification', icon: 'pi pi-calendar-plus', isTitle: true,
+            sectionPerms: ['planification.regles', 'indisponibilites.view']
         },
+        { label: 'Règles de planification', icon: 'pi pi-sliders-h', route: '/pages/regles', permission: 'planification.regles' },
+        { label: 'Indisponibilités', icon: 'pi pi-ban', route: '/pages/indisponibilite', permission: 'indisponibilites.view' },
         {
-            label: 'Administration',
-            icon: 'pi pi-shield',
-            open: false,
-            children: [
-                { label: 'Utilisateurs', icon: 'pi pi-user', route: '/pages/utilisateurs' },
-                { label: 'Détail utilisateur', icon: 'pi pi-id-card', route: '/pages/user-detail' },
-                { label: 'Rôles & permissions', icon: 'pi pi-lock', route: '/pages/roles-permissions' },
-                { label: 'Groupes', icon: 'pi pi-users', route: '/pages/groupes' },
-                { label: 'Champs personnalisés', icon: 'pi pi-pencil', route: '/pages/champs-personnalises' }
-            ]
-        }
+            label: 'Administration', icon: 'pi pi-shield', isTitle: true,
+            sectionPerms: ['admin.utilisateurs', 'admin.utilisateur-detail', 'admin.roles']
+        },
+        { label: 'Utilisateurs',      icon: 'pi pi-user',    route: '/pages/utilisateurs',  permission: 'admin.utilisateurs' },
+        { label: 'Détail utilisateur', icon: 'pi pi-id-card', route: '/pages/user-detail',   permission: 'admin.utilisateur-detail' },
+        { label: 'Rôles & permissions', icon: 'pi pi-lock',   route: '/pages/roles-permissions', permission: 'admin.roles' },
     ];
 
-    toolsNavigation: SidebarItem[] = [
-        { label: 'Notifications', icon: 'pi pi-bell', route: '/pages/notifications' },
-        { label: 'Historique', icon: 'pi pi-history', route: '/pages/historique' },
-        { label: 'Rapports', icon: 'pi pi-chart-line', route: '/uikit/charts' }
+    private allToolsNavigation: SidebarItem[] = [
+        { label: 'Notifications', icon: 'pi pi-bell',       route: '/pages/notifications', permission: 'outils.notifications' },
+        { label: 'Historique',    icon: 'pi pi-history',    route: '/pages/historique',    permission: 'outils.historique' },
+        { label: 'Rapports',      icon: 'pi pi-chart-line', route: '/uikit/charts',        permission: 'outils.rapports' }
     ];
 
-    footerNavigation: SidebarItem[] = [
-        { label: 'Aide', icon: 'pi pi-question-circle', route: '/pages/support' },
-        { label: 'Paramètres', icon: 'pi pi-cog', route: '/pages/settings' }
-    ];
+    // Listes filtrées rendues dans le template — reconstruites à chaque changement de permissions
+    mainNavigation: SidebarItem[] = [];
+    dataManagement: SidebarItem[] = [];
+    toolsNavigation: SidebarItem[] = [];
 
     constructor(
         private readonly router: Router,
         private readonly userService: UserService,
-        public readonly el: ElementRef
-    ) {}
+        public readonly el: ElementRef,
+        private readonly rbac: RbacService,
+        private readonly cdr: ChangeDetectorRef
+    ) {
+        // Comme AppMenuComponent : rebuild les tableaux à chaque émission de permissions$
+        this.permSub = this.rbac.permissions$.subscribe(() => {
+            this.rebuildVisibleItems();
+            this.cdr.markForCheck();
+        });
+    }
+
+    ngOnDestroy(): void {
+        this.permSub?.unsubscribe();
+    }
+
+    private canSee(item: SidebarItem): boolean {
+        if (item.isTitle) {
+            if (!item.sectionPerms || item.sectionPerms.length === 0) return true;
+            return item.sectionPerms.some(p => this.rbac.canView(p));
+        }
+        return !item.permission || this.rbac.canView(item.permission);
+    }
+
+    private rebuildVisibleItems(): void {
+        this.mainNavigation = this.allMainNavigation.filter(item => this.canSee(item));
+        this.dataManagement = this.allDataManagement.filter(item => this.canSee(item));
+        this.toolsNavigation = this.allToolsNavigation.filter(item => this.canSee(item));
+    }
 
     toggleSidebar(): void {
         this.isCollapsed = !this.isCollapsed;
     }
 
-    toggleGroup(item: SidebarItem): void {
-        if (!item.children) {
-            return;
-        }
-        item.open = !item.open;
-    }
-
     navigate(item: SidebarItem): void {
-        if (item.route) {
+        if (!item.isTitle && item.route) {
             this.router.navigate([item.route]);
         }
     }

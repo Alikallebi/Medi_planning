@@ -8,9 +8,9 @@
             </div>
             <div class="header-actions">
                 <button pButton type="button" label="Nouveau poste" title="Nouveau poste" icon="pi pi-plus" 
-                        class="p-button-primary" (click)="openCreateDialog()"></button>
+                        class="p-button-primary" *ngIf="rbac.canEdit('referentiel.postes')" (click)="openCreateDialog()"></button>
                 <button pButton type="button" label="Importer" title="Importer" icon="pi pi-upload" 
-                        class="p-button-secondary" (click)="showImportDialog = true"></button>
+                        class="p-button-secondary" *ngIf="rbac.canEdit('referentiel.postes')" (click)="showImportDialog = true"></button>
                 <button pButton type="button" label="Exporter" title="Exporter" icon="pi pi-download" 
                         class="p-button-secondary" (click)="exportCatalogue()"></button>
                 <button pButton type="button" [icon]="viewMode === 'grid' ? 'pi pi-list' : 'pi pi-th-large'" 
@@ -42,6 +42,10 @@
             <div class="stat-item">
                 <span class="stat-value">{{ getPostesByType('astreinte').length }} astreintes</span>
             </div>
+            <div class="stat-divider">•</div>
+            <div class="stat-item">
+                <span class="stat-value">{{ getPostesByType('repos').length }} repos</span>
+            </div>
         </div>
     </div>
 
@@ -71,6 +75,9 @@
                 <button pButton type="button" label="Astreintes" title="Astreintes" 
                     [class.active]="activeFilter === 'astreinte'" 
                     (click)="setFilter('astreinte')" class="filter-pill"></button>
+                <button pButton type="button" label="Repos" title="Repos" 
+                    [class.active]="activeFilter === 'repos'" 
+                    (click)="setFilter('repos')" class="filter-pill"></button>
                 <button pButton type="button" label="Avec règles" title="Avec règles" 
                     [class.active]="activeFilter === 'regles'" 
                     (click)="setFilter('regles')" class="filter-pill"></button>
@@ -112,7 +119,7 @@
     </div>
 
     <!-- Barre d'actions en lot (quand sélection multiple) -->
-    <div class="bulk-actions-bar" *ngIf="selectedPostes.length > 0">
+    <div class="bulk-actions-bar" *ngIf="selectedPostes.length > 0 && rbac.canEdit('referentiel.postes')">
         <div class="selection-info">
             <p-checkbox [(ngModel)]="selectAll" [binary]="true" title="Tout sélectionner" (onChange)="toggleSelectAll()"></p-checkbox>
             <span>{{ selectedPostes.length }} poste(s) sélectionné(s)</span>
@@ -144,11 +151,13 @@
             <div class="card-body">
                 <div class="info-row">
                     <i class="pi pi-clock"></i>
-                    <span>{{ poste.heureDebut }} - {{ poste.heureFin }}{{ poste.jourSuivant ? ' (+1)' : '' }}</span>
+                    <span *ngIf="!isNonWorkingType(poste.type); else nonWorkingSchedule">{{ poste.heureDebut }} - {{ poste.heureFin }}{{ poste.jourSuivant ? ' (+1)' : '' }}</span>
+                    <ng-template #nonWorkingSchedule>Journée entière</ng-template>
                 </div>
                 <div class="info-row">
                     <i class="pi pi-calendar"></i>
-                    <span>Durée: {{ poste.duree }}h</span>
+                    <span *ngIf="!isNonWorkingType(poste.type); else nonWorkingDuration">Durée: {{ poste.duree }}h</span>
+                    <ng-template #nonWorkingDuration>Sans horaire</ng-template>
                 </div>
                 <div class="info-row">
                     <span class="type-badge" [class]="'type-' + poste.type">{{ getTypeLabel(poste.type) }}</span>
@@ -245,8 +254,8 @@
                     <td><strong>{{ poste.code }}</strong></td>
                     <td>{{ poste.nom }}</td>
                     <td><span class="type-badge" [class]="'type-' + poste.type">{{ getTypeLabel(poste.type) }}</span></td>
-                    <td>{{ poste.heureDebut }} - {{ poste.heureFin }}{{ poste.jourSuivant ? ' (+1)' : '' }}</td>
-                    <td>{{ poste.duree }}h</td>
+                    <td>{{ isNonWorkingType(poste.type) ? 'Journée entière' : (poste.heureDebut + ' - ' + poste.heureFin + (poste.jourSuivant ? ' (+1)' : '')) }}</td>
+                    <td>{{ isNonWorkingType(poste.type) ? '—' : (poste.duree + 'h') }}</td>
                     <td>
                         <span class="badge-count" *ngIf="poste.reglesAssociees?.length">
                             <i class="pi pi-shield"></i> {{ poste.reglesAssociees.length }}

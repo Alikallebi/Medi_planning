@@ -1,6 +1,8 @@
 export interface ApprobationDTO {
     planningId: number;
     commentaire?: string;
+    notifierCreateur?: boolean;
+    notifierAutresValidateurs?: boolean;
 }
 
 export interface RejetDTO {
@@ -13,4 +15,5 @@ export interface RejetDTO {
 export interface DemandeModificationDTO {
     planningId: number;
     commentaire: string;
+    instructions?: string;  // Alias for backend compatibility
 }

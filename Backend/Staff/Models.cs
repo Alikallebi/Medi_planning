@@ -41,7 +41,13 @@ public sealed class StaffUser
     public string? RappelPlanning { get; set; }
     public bool NotifModifications { get; set; }
     public bool RecevoirRapports { get; set; }
+    public string? Photo { get; set; }
     public List<StaffAffectationInput>? Affectations { get; set; }
+}
+
+public sealed class UpdateStaffPhotoRequest
+{
+    public string? Photo { get; set; }
 }
 
 public sealed class StaffAffectationInput

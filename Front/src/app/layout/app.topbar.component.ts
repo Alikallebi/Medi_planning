@@ -4,6 +4,7 @@ import { Subject, takeUntil } from 'rxjs';
 import { ServiceSelectionService, ServiceMedicalSimple } from '../demo/service/service-selection.service';
 import { AuthService } from '../demo/service/auth.service';
 import { NotificationHubService, WorkflowNotification } from '../demo/service/notification-hub.service';
+import { StaffService } from '../demo/service/staff.service';
 
 interface TopbarNotification {
     id: string;
@@ -31,15 +32,17 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
 
     notifications: TopbarNotification[] = [];
     workflowNotifications: WorkflowNotification[] = [];
-    unreadNotificationCount = 0;
+    unreadCount = 0;
+    profilePhotoUrl: string | null = null;
 
     private readonly destroy$ = new Subject<void>();
 
     constructor(
-        private readonly router: Router,
+        public readonly router: Router,
         public readonly serviceSelectionService: ServiceSelectionService,
         private readonly authService: AuthService,
-        private readonly notificationHub: NotificationHubService
+        private readonly notificationHub: NotificationHubService,
+        private readonly staffService: StaffService
     ) {}
 
     ngOnInit(): void {
@@ -66,6 +69,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
                     const userId = userContext.id.toString();
                     console.log('🔔 [Topbar] UserId prêt pour notifications:', userId);
                     this.notificationHub.startPolling(userId, 30000);
+                    this.loadProfilePhoto(userContext.id);
 
                     this.notificationHub.notifications$
                         .pipe(takeUntil(this.destroy$))
@@ -79,7 +83,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
                         .pipe(takeUntil(this.destroy$))
                         .subscribe(count => {
                             console.log('🔔 [Topbar] Unread count:', count);
-                            this.unreadNotificationCount = count;
+                            this.unreadCount = count;
                         });
                 } else {
                     console.warn('⚠️ [Topbar] Contexte utilisateur non chargé, notifications non démarrées');
@@ -92,6 +96,7 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
         this.serviceDropdownOpen = !this.serviceDropdownOpen;
         if (this.serviceDropdownOpen) {
             this.profileMenuOpen = false;
+            this.notificationsPanelOpen = false;
         }
     }
 
@@ -113,6 +118,41 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     toggleFavorite(service: ServiceMedicalSimple, event: MouseEvent): void {
         event.stopPropagation();
         this.serviceSelectionService.toggleFavorite(service.id);
+    }
+
+    // Méthodes pour les filtres rapides
+    filterByStatus(status: string): void {
+        this.serviceSearch = '';
+        switch(status) {
+            case 'actif':
+                this.filteredServices = this.availableServices.filter(s => s.statut === 'actif');
+                break;
+            case 'favoris':
+                this.filteredServices = this.availableServices.filter(s => s.favorite);
+                break;
+            case 'recents':
+                // À implémenter selon votre logique de services récents
+                this.filteredServices = [...this.availableServices].slice(0, 5);
+                break;
+            default:
+                this.filteredServices = [...this.availableServices];
+        }
+    }
+
+    // Gestion des services
+    manageServices(): void {
+        this.router.navigate(['/pages/gestion-services']);
+        this.serviceDropdownOpen = false;
+    }
+
+    addService(): void {
+        this.router.navigate(['/pages/ajout-service']);
+        this.serviceDropdownOpen = false;
+    }
+
+    viewAllServices(): void {
+        this.router.navigate(['/pages/services']);
+        this.serviceDropdownOpen = false;
     }
 
     toggleNotificationsPanel(event: MouseEvent): void {
@@ -138,9 +178,10 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
             }
         }
 
-        // Naviguer vers la page de validation
+        // Naviguer vers la page liée à la notification
+        // Utiliser navigateByUrl pour gérer correctement les query params (ex: ?service=3&weekStart=...)
         if (workflowNotif?.actionUrl) {
-            this.router.navigate([workflowNotif.actionUrl]);
+            this.router.navigateByUrl(workflowNotif.actionUrl);
             this.notificationsPanelOpen = false;
         }
     }
@@ -150,14 +191,14 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
         if (userContext?.id) {
             return userContext.id.toString();
         }
-        return localStorage.getItem('userId');
+        return localStorage.getItem('idUser');
     }
 
     private convertWorkflowNotificationsToTopbar(workflowNotifs: WorkflowNotification[]): TopbarNotification[] {
         return workflowNotifs.map(wn => ({
             id: wn.id,
             type: this.getNotificationTypeFromWorkflow(wn.type),
-            title: this.getNotificationTitle(wn.type),
+            title: wn.titre || this.getNotificationTitle(wn.type),
             description: wn.message,
             timeAgo: this.getTimeAgo(wn.createdAt),
             read: wn.isRead
@@ -165,27 +206,35 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     }
 
     private getNotificationTypeFromWorkflow(type: WorkflowNotification['type']): TopbarNotification['type'] {
-        const mapping: Record<WorkflowNotification['type'], TopbarNotification['type']> = {
-            WORKFLOW_SUBMITTED: 'warning',
-            WORKFLOW_APPROVED: 'success',
-            WORKFLOW_REJECTED: 'urgent',
-            WORKFLOW_REMINDER: 'info',
-            VERSION_CREATED: 'info',
+        const mapping: Partial<Record<WorkflowNotification['type'], TopbarNotification['type']>> = {
+            WORKFLOW_SOUMIS:   'warning',
+            WORKFLOW_VALIDE:   'success',
+            WORKFLOW_REJETE:   'urgent',
+            WORKFLOW_REVISION: 'warning',
+            WORKFLOW_SUBMITTED:              'warning',
+            WORKFLOW_APPROVED:               'success',
+            WORKFLOW_REJECTED:               'urgent',
+            WORKFLOW_REMINDER:               'info',
+            VERSION_CREATED:                 'info',
             WORKFLOW_MODIFICATION_REQUESTED: 'warning'
         };
-        return mapping[type] || 'info';
+        return mapping[type] ?? 'info';
     }
 
     private getNotificationTitle(type: WorkflowNotification['type']): string {
-        const mapping: Record<WorkflowNotification['type'], string> = {
-            WORKFLOW_SUBMITTED: 'Nouveau planning soumis',
-            WORKFLOW_APPROVED: 'Planning approuvé',
-            WORKFLOW_REJECTED: 'Planning rejeté',
-            WORKFLOW_REMINDER: 'Rappel',
-            VERSION_CREATED: 'Nouvelle version',
+        const mapping: Partial<Record<WorkflowNotification['type'], string>> = {
+            WORKFLOW_SOUMIS:   'Planning à valider',
+            WORKFLOW_VALIDE:   'Planning approuvé ✓',
+            WORKFLOW_REJETE:   'Planning rejeté',
+            WORKFLOW_REVISION: 'Modifications demandées',
+            WORKFLOW_SUBMITTED:              'Nouveau planning soumis',
+            WORKFLOW_APPROVED:               'Planning approuvé',
+            WORKFLOW_REJECTED:               'Planning rejeté',
+            WORKFLOW_REMINDER:               'Rappel',
+            VERSION_CREATED:                 'Nouvelle version',
             WORKFLOW_MODIFICATION_REQUESTED: 'Modification demandée'
         };
-        return mapping[type] || 'Notification';
+        return mapping[type] ?? 'Notification';
     }
 
     private getTimeAgo(dateString: string): string {
@@ -230,12 +279,8 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
     }
 
     logout(): void {
-        localStorage.removeItem('token');
+        this.authService.logout();
         this.router.navigate(['/auth/login']);
-    }
-
-    get unreadCount(): number {
-        return this.unreadNotificationCount;
     }
 
     getNotificationIcon(type: TopbarNotification['type']): string {
@@ -248,15 +293,50 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
         return mapping[type];
     }
 
+    getUnreadBadgeLabel(): string {
+        if (this.unreadCount <= 0) {
+            return '';
+        }
+
+        if (this.unreadCount > 99) {
+            return '99+';
+        }
+
+        if (this.unreadCount > 9) {
+            return '9+';
+        }
+
+        return this.unreadCount.toString();
+    }
+
     getProfileInitials(): string {
         const userContext = this.authService.getCurrentUser();
         if (userContext?.prenom && userContext?.nom) {
             return `${userContext.prenom.charAt(0)}${userContext.nom.charAt(0)}`.toUpperCase();
         }
-        // Fallback to localStorage if context not loaded yet
         const firstName = localStorage.getItem('prenom') || 'M';
         const lastName = localStorage.getItem('nom') || 'P';
         return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase();
+    }
+
+    private loadProfilePhoto(userId: number): void {
+        if (!Number.isFinite(userId) || userId <= 0) {
+            this.profilePhotoUrl = null;
+            return;
+        }
+
+        this.staffService.getUserById(userId).subscribe({
+            next: (user) => {
+                this.profilePhotoUrl = this.normalizePhoto(user?.photo);
+            },
+            error: () => {
+                this.profilePhotoUrl = null;
+            }
+        });
+    }
+
+    private normalizePhoto(value: unknown): string | null {
+        return typeof value === 'string' && value.trim().length > 0 ? value : null;
     }
 
     getUserName(): string {
@@ -264,7 +344,6 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
         if (userContext?.nomComplet) {
             return userContext.nomComplet;
         }
-        // Fallback to localStorage if context not loaded yet
         const firstName = localStorage.getItem('prenom') || 'Médecin';
         const lastName = localStorage.getItem('nom') || 'Utilisateur';
         return `${firstName} ${lastName}`;
@@ -275,25 +354,26 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
         if (userContext?.email) {
             return userContext.email;
         }
-        return localStorage.getItem('email') || 'support@mediplan.local';
+        return localStorage.getItem('userEmail') || localStorage.getItem('email') || 'support@mediplan.local';
     }
 
     getUserRole(): string {
         const userContext = this.authService.getCurrentUser();
-        if (!userContext?.role) return '';
+        if (!userContext?.role && !userContext?.roleNormalized) return '';
+        const roleKey = userContext.roleNormalized || userContext.role;
         
-        // Format role name for display
         const roleMapping: Record<string, string> = {
             'super-admin': 'Super Admin',
             'admin-gta': 'Admin GTA',
             'validateur-rh': 'Validateur RH',
+               'planificateur-rh': 'Planificateur RH',
             'chef-pole': 'Chef de Pôle',
             'chef-service': 'Chef de Service',
             'chef-equipe': 'Chef d\'Équipe',
             'staff': 'Personnel'
         };
         
-        return roleMapping[userContext.role] || userContext.role;
+        return roleMapping[roleKey] || userContext.role || roleKey;
     }
 
     getUserService(): string {
@@ -309,11 +389,10 @@ export class AppTopBarComponent implements OnInit, OnDestroy {
 
     canAccessServiceDropdown(): boolean {
         const userContext = this.authService.getCurrentUser();
-        if (!userContext?.role) return false;
+        if (!userContext?.roleNormalized) return false;
         
-        // Only super-admin, admin-gta, and validateur-rh can see service dropdown
-        const allowedRoles = ['super-admin', 'admin-gta', 'validateur-rh'];
-        return allowedRoles.includes(userContext.role);
+           const allowedRoles = ['super-admin', 'admin-gta', 'validateur-rh', 'planificateur-rh'];
+        return allowedRoles.includes(userContext.roleNormalized);
     }
 
     @HostListener('document:click')

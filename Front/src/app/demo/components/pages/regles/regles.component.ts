@@ -1,6 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { MessageService, ConfirmationService } from 'primeng/api';
 import { RegleService } from '../../../service/regle.service';
+import { RbacService } from 'src/app/demo/service/rbac.service';
 import {
     Regle,
     TypeRegle,
@@ -76,7 +77,8 @@ export class ReglesComponent implements OnInit {
     constructor(
         private regleService: RegleService,
         private messageService: MessageService,
-        private confirmationService: ConfirmationService
+        private confirmationService: ConfirmationService,
+        public rbac: RbacService
     ) {}
 
     ngOnInit() {

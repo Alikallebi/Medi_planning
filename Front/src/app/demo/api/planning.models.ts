@@ -1,4 +1,4 @@
-export type ShiftType = 'jour' | 'nuit' | 'garde' | 'astreinte' | 'conges' | 'formation';
+export type ShiftType = 'jour' | 'nuit' | 'garde' | 'astreinte' | 'repos' | 'conges' | 'formation';
 
 export type PersonnelCategory = 'medecin' | 'infirmier' | 'autre' | 'vacant';
 

@@ -53,6 +53,7 @@ export class PlanningCellComponent {
             nuit: 'Nuit',
             garde: 'Garde',
             astreinte: 'Astreinte',
+            repos: 'Congé / Repos',
             conges: 'Congés',
             formation: 'Formation'
         };
@@ -133,5 +134,19 @@ export class PlanningCellComponent {
 
     onSelectionEnd(): void {
         this.selectionEnd.emit();
+    }
+
+    get shiftIcon(): string {
+        if (!this.assignment) return 'pi-calendar';
+        const map: Record<string, string> = {
+            jour:       'pi-sun',
+            nuit:       'pi-moon',
+            garde:      'pi-shield',
+            astreinte:  'pi-bell',
+            repos:      'pi-home',
+            conges:     'pi-umbrella',
+            formation:  'pi-book'
+        };
+        return map[this.assignment.shiftType] || 'pi-circle-fill';
     }
 }

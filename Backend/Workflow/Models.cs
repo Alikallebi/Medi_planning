@@ -226,3 +226,86 @@ public record WorkflowNotification
     [Column("lien")]
     public string? Lien { get; set; }
 }
+
+// ========== WORKFLOW CONFIG ==========
+
+public record WorkflowConfigEtapeItem
+{
+    public int Id { get; init; }
+    public int Order { get; init; }
+    public string Label { get; init; } = string.Empty;
+    public string ValidatorRole { get; init; } = string.Empty;
+    public string? ValidatorUserId { get; init; }
+    public int? MaxDelayHours { get; init; }
+    public bool IsFinalApproval { get; init; }
+    public bool IsActive { get; init; } = true;
+}
+
+public record WorkflowConfigItem
+{
+    public int Id { get; init; }
+    public int ServiceId { get; init; }
+    public string ServiceName { get; init; } = string.Empty;
+    public bool IsActive { get; init; } = true;
+    public int Version { get; init; } = 1;
+    public bool SuperAdminFinalRequired { get; init; } = true;
+    public List<WorkflowConfigEtapeItem> Steps { get; init; } = new();
+    public string CreatedBy { get; init; } = string.Empty;
+    public string? UpdatedBy { get; init; }
+    public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; init; }
+}
+
+public record WorkflowConfigEtapeDTO
+{
+    public int Ordre { get; init; }
+    public string Label { get; init; } = string.Empty;
+    public string RoleValidateur { get; init; } = string.Empty;
+    public int? ValidateurSpecifiqueId { get; init; }
+    public int? DelaiMaxHeures { get; init; }
+}
+
+public record CreateWorkflowConfigDTO
+{
+    public int ServiceId { get; init; }
+    public string ServiceName { get; init; } = string.Empty;
+    public List<WorkflowConfigEtapeDTO> Etapes { get; init; } = new();
+    public bool IsActive { get; init; } = true;
+}
+
+// ========== EF CORE DB ENTITIES ==========
+
+[Table("WorkflowConfigs")]
+public class WorkflowConfigDb
+{
+    [Key]
+    public int Id { get; set; }
+    public int ServiceId { get; set; }
+    public string ServiceName { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public int Version { get; set; } = 1;
+    public bool SuperAdminFinalRequired { get; set; } = true;
+    public string CreatedBy { get; set; } = string.Empty;
+    public string? UpdatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+    public List<WorkflowConfigEtapeDb> Etapes { get; set; } = new();
+}
+
+[Table("WorkflowConfigEtapes")]
+public class WorkflowConfigEtapeDb
+{
+    [Key]
+    public int Id { get; set; }
+    public int WorkflowConfigId { get; set; }
+    public int Ordre { get; set; }
+    public string Label { get; set; } = string.Empty;
+    public string RoleValidateur { get; set; } = string.Empty;
+    public int? ValidateurSpecifiqueId { get; set; }
+    public int? DelaiMaxHeures { get; set; }
+    public bool IsFinalApproval { get; set; }
+    public bool IsActive { get; set; } = true;
+    [ForeignKey("WorkflowConfigId")]
+    public WorkflowConfigDb? Config { get; set; }
+}
+

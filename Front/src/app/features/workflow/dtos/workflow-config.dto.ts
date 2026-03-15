@@ -1,5 +1,6 @@
 export interface WorkflowConfigEtapeDTO {
     ordre: number;
+    label: string;
     roleValidateur: string;
     validateurSpecifiqueId?: number;
     delaiMaxHeures?: number;
@@ -7,6 +8,7 @@ export interface WorkflowConfigEtapeDTO {
 
 export interface CreateWorkflowConfigDTO {
     serviceId: number;
+    serviceName: string;
     etapes: WorkflowConfigEtapeDTO[];
 }
 

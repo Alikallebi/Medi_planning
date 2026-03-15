@@ -3,6 +3,10 @@ import { MessageService, MenuItem } from 'primeng/api';
 import { StaffService } from 'src/app/demo/service/staff.service';
 import { PoleService, Pole } from 'src/app/demo/service/pole.service';
 import { ActivatedRoute, Router } from '@angular/router';
+import { RbacService } from 'src/app/demo/service/rbac.service';
+import { AuthService } from 'src/app/demo/service/auth.service';
+import { PerimeterService } from 'src/app/demo/service/perimeter.service';
+import { filter, take } from 'rxjs/operators';
 
 @Component({
     templateUrl: './staff.component.html',
@@ -17,7 +21,11 @@ export class StaffComponent implements OnInit {
         'PRATICIEN',
         'INFIRMIER',
         'CADRE',
-        'STAFF'
+        'STAFF',
+        'Chef de Pôle',
+        'Validateur RH',
+        'Superviseur internes',
+        'Planificateur urgence'
     ];
 
     // Données
@@ -30,7 +38,7 @@ export class StaffComponent implements OnInit {
     equipes: any[] = [];
     competences: any[] = [];
     services: any[] = [];
-    specialites: any[] = [];
+    metiers: any[] = [];
     poles: Pole[] = [];
 
     // Compteurs
@@ -124,7 +132,10 @@ export class StaffComponent implements OnInit {
         private poleService: PoleService,
         private messageService: MessageService,
         private router: Router,
-        private route: ActivatedRoute
+        private route: ActivatedRoute,
+        public rbac: RbacService,
+        private authService: AuthService,
+        private perimeterService: PerimeterService
     ) {}
 
     ngOnInit() {
@@ -158,28 +169,42 @@ export class StaffComponent implements OnInit {
             }
         });
 
-        // Charger les utilisateurs
-        this.staffService.getAll().subscribe({
-            next: (data) => {
-                this.staffList = data;
-                this.filteredStaffList = [...data];
-                this.updateCounters();
-                this.loading = false;
-                this.tryOpenEditFromQuery();
-            },
-            error: (err) => {
-                this.messageService.add({
-                    severity: 'error',
-                    summary: 'Erreur',
-                    detail: 'Impossible de charger les utilisateurs'
-                });
-                this.loading = false;
-            }
+        // Charger les utilisateurs filtrés par périmètre (pôle pour Chef de Pôle, etc.)
+        // Utiliser l'observable pour s'assurer que le contexte complet est disponible
+        // (notamment poleId pour Chef de Pôle) avant de charger la liste
+        this.authService.userContext$.pipe(
+            filter(ctx => ctx != null),
+            take(1)
+        ).subscribe(userCtx => {
+            const permFilter = this.perimeterService.getPerimeterFilter(userCtx);
+            this.staffService.getAllWithPerimeter(permFilter).subscribe({
+                next: (data) => {
+                    this.staffList = data;
+                    this.filteredStaffList = [...data];
+                    this.updateCounters();
+                    this.loading = false;
+                    this.tryOpenEditFromQuery();
+                },
+                error: (err) => {
+                    this.messageService.add({
+                        severity: 'error',
+                        summary: 'Erreur',
+                        detail: 'Impossible de charger les utilisateurs'
+                    });
+                    this.loading = false;
+                }
+            });
         });
 
         this.staffService.getEquipes().subscribe(r => this.equipes = r);
         this.staffService.getServices().subscribe(r => this.services = r);
         this.staffService.getCompetences().subscribe(r => this.competences = r);
+        this.staffService.getMetiers().subscribe(r => {
+            this.metiers = (r || []).map((m: any) => ({
+                ...m,
+                label: m.code ? `${m.nom}  (${m.code})` : m.nom
+            }));
+        });
         this.poleService.getPoles().subscribe(r => this.poles = r);
         
         // Charger services et spécialités si disponibles
@@ -446,6 +471,15 @@ export class StaffComponent implements OnInit {
                 severity: 'error',
                 summary: 'Erreur de validation',
                 detail: 'Veuillez sélectionner un pôle pour le chef de pôle'
+            });
+            return;
+        }
+
+        if (!this.staff.specialite) {
+            this.messageService.add({
+                severity: 'error',
+                summary: 'Erreur de validation',
+                detail: 'Veuillez sélectionner un métier'
             });
             return;
         }

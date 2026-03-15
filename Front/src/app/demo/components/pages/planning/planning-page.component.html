@@ -1,119 +1,141 @@
-<div class="planning-page">
-   
+﻿<div class="planning-page">
 
-    <section class="service-selector-section">
-        <div *ngIf="canAccessServiceDropdown()">
-            <label for="planning-service-select">Voir le planning de</label>
-            <select
-                id="planning-service-select"
-                class="service-select-control"
-                [ngModel]="currentService?.id"
-                (ngModelChange)="onServiceChanged($event)">
-                <option *ngFor="let service of availableServices" [value]="service.id">
-                    {{ service.name }}
-                </option>
+        <!-- ══════════════════════════════════════════════
+         BARRE DE CONTRÔLE UNIQUE (service + période + filtres)
+    ══════════════════════════════════════════════ -->
+    <header class="planning-header">
+
+        <!-- Groupe 1 : service -->
+        <div class="header-group service-group">
+            <ng-container *ngIf="canAccessServiceDropdown(); else staticService">
+                <app-service-picker
+                    [services]="availableServices"
+                    [currentServiceId]="currentService?.id || ''"
+                    (serviceChanged)="onServiceChanged($event)">
+                </app-service-picker>
+            </ng-container>
+            <ng-template #staticService>
+                <i class="pi pi-hospital header-icon"></i>
+                <span class="service-static">{{ getConnectedUserService() }}</span>
+            </ng-template>
+        </div>
+
+        <span class="header-sep"></span>
+
+        <!-- Groupe 2 : période -->
+        <div class="header-group period-group">
+            <div class="period-tabs-inline">
+                <button type="button" [class.active]="periodMode === 'semaine'"       (click)="onPeriodModeChanged('semaine')">Sem.</button>
+                <button type="button" [class.active]="periodMode === 'mois'"          (click)="onPeriodModeChanged('mois')">Mois</button>
+                <button type="button" [class.active]="periodMode === 'personnalisee'" (click)="onPeriodModeChanged('personnalisee')">Période</button>
+            </div>
+            <ng-container *ngIf="periodMode === 'semaine'">
+                <input type="date" class="ctrl-input" aria-label="Début de semaine" [(ngModel)]="periodStartInput" />
+            </ng-container>
+            <ng-container *ngIf="periodMode === 'mois'">
+                <input type="date" class="ctrl-input" aria-label="Référence du mois" [(ngModel)]="monthInput" />
+            </ng-container>
+            <ng-container *ngIf="periodMode === 'personnalisee'">
+                <input type="date" class="ctrl-input" aria-label="Début" [(ngModel)]="customStartInput" />
+                <span class="date-arrow">→</span>
+                <input type="date" class="ctrl-input" aria-label="Fin" [(ngModel)]="customEndInput" />
+            </ng-container>
+            <button type="button" class="btn-primary" (click)="applyPeriod()">
+                <i class="pi pi-refresh"></i> Charger
+            </button>
+        </div>
+
+        <span class="header-sep"></span>
+
+        <!-- Groupe 3 : filtres rapides -->
+        <div class="header-group filter-group">
+            <select class="ctrl-select" title="Filtrer profils" aria-label="Filtrer profils" [ngModel]="currentFilter" (ngModelChange)="onFilterChanged($event)">
+                <option value="all">Tous profils</option>
+                <option value="medecin">Médecins</option>
+                <option value="infirmier">Infirmiers</option>
+                <option value="vacant">Vacants</option>
             </select>
-        </div>
-        <div *ngIf="!canAccessServiceDropdown()" class="service-static-label">
-            Planning de: {{ getConnectedUserService() }}
-        </div>
-
-        <div class="period-tabs">
-            <button type="button" [class.active]="periodMode === 'semaine'" (click)="onPeriodModeChanged('semaine')">Semaine</button>
-            <button type="button" [class.active]="periodMode === 'mois'" (click)="onPeriodModeChanged('mois')">Mois</button>
-            <button type="button" [class.active]="periodMode === 'personnalisee'" (click)="onPeriodModeChanged('personnalisee')">Période personnalisée</button>
-        </div>
-
-        <div class="period-controls" *ngIf="periodMode === 'semaine'">
-            <input type="date" title="Date de début de semaine" aria-label="Date de début de semaine" [(ngModel)]="periodStartInput" />
-        </div>
-        <div class="period-controls" *ngIf="periodMode === 'mois'">
-            <input type="date" title="Date de référence du mois" aria-label="Date de référence du mois" [(ngModel)]="monthInput" />
-        </div>
-        <div class="period-controls" *ngIf="periodMode === 'personnalisee'">
-            <input type="date" title="Début période personnalisée" aria-label="Début période personnalisée" [(ngModel)]="customStartInput" />
-            <input type="date" title="Fin période personnalisée" aria-label="Fin période personnalisée" [(ngModel)]="customEndInput" />
+            <select class="ctrl-select" title="Filtrer équipes" aria-label="Filtrer équipes" [(ngModel)]="selectedTeam">
+                <option value="all">Toutes équipes</option>
+                <option *ngFor="let team of teamOptions" [value]="team">{{ team }}</option>
+            </select>
+            <select class="ctrl-select" title="Filtrer par planning" aria-label="Filtrer par planning" [(ngModel)]="filterAssignmentStatus">
+                <option value="all">Tous membres</option>
+                <option value="avec">Avec planning</option>
+                <option value="sans">Sans planning</option>
+            </select>
+            <input type="text" class="ctrl-input search-input" placeholder="🔍 Membre..."
+                [ngModel]="memberSearch" (ngModelChange)="onMemberSearchChanged($event)" />
         </div>
 
-        <button type="button" class="action-btn" (click)="applyPeriod()">Charger / Générer la grille</button>
-    </section>
+        <span class="header-sep"></span>
 
-    <section class="filters-section">
-        <select title="Filtrer profils" aria-label="Filtrer profils" [ngModel]="currentFilter" (ngModelChange)="onFilterChanged($event)">
-            <option value="all">Tous les profils</option>
-            <option value="medecin">Médecins</option>
-            <option value="infirmier">Infirmiers</option>
-            <option value="vacant">Vacants</option>
-        </select>
+        <!-- Groupe 4 : actions édition -->
+        <div class="header-group actions-group" *ngIf="canEditPlanning()">
+            <label class="check-inline-compact">
+                <input type="checkbox" [(ngModel)]="selectionMode" /> Multi-sél.
+            </label>
+            <button type="button" class="btn-ghost" [disabled]="selectedCellsCount === 0" (click)="clearSelection()" title="Vider sélection">
+                <i class="pi pi-times-circle"></i>
+            </button>
+            <button type="button" class="btn-ghost" (click)="saveDraft()" title="Sauvegarder brouillon">
+                <i class="pi pi-save"></i>
+            </button>
+            <button type="button" class="btn-ghost" (click)="openVersionHistory()" title="Historique versions">
+                <i class="pi pi-history"></i>
+            </button>
+            <span class="version-chip">{{ currentVersion }}</span>
+        </div>
+    </header>
 
-        <select title="Filtrer équipes" aria-label="Filtrer équipes" [(ngModel)]="selectedTeam">
-            <option value="all">Toutes les équipes</option>
-            <option *ngFor="let team of teamOptions" [value]="team">{{ team }}</option>
-        </select>
 
-        <input
-            type="text"
-            placeholder="Recherche membre"
-            [ngModel]="memberSearch"
-            (ngModelChange)="onMemberSearchChanged($event)" />
 
-        <select title="Filtrer type de poste" aria-label="Filtrer type de poste" [(ngModel)]="selectedPosteType">
-            <option value="all">Tous types de poste</option>
-            <option value="jour">Jour</option>
-            <option value="nuit">Nuit</option>
-            <option value="garde">Garde</option>
-            <option value="astreinte">Astreinte</option>
-            <option value="conges">Congés</option>
-            <option value="formation">Formation</option>
-        </select>
-
-        <label class="check-inline">
-            <input type="checkbox" [(ngModel)]="showMembersOnLeave" />
-            Afficher les membres en congé
-        </label>
-
-        <button type="button" class="reset-btn" (click)="resetAdvancedFilters()">Réinitialiser</button>
-    </section>
-
-    <app-planning-toolbar
-        [weekLabel]="weekLabel"
-        [currentView]="currentView"
-        [currentFilter]="currentFilter"
-        [loading]="loading"
-        (previousWeek)="previousWeek()"
-        (nextWeek)="nextWeek()"
-        (goToday)="goToday()"
-        (viewChanged)="onViewChanged($event)"
-        (filterChanged)="onFilterChanged($event)"
-        (exportPlanning)="export($event)"
-        (validatePlanning)="validatePlanning()">
-    </app-planning-toolbar>
-
-    <section class="actions-section">
-        <button type="button" class="action-btn" (click)="saveDraft()">Sauvegarder brouillon</button>
-        <button type="button" class="action-btn" (click)="submitForValidation()">Soumettre pour validation</button>
-        <button type="button" class="action-btn" (click)="openVersionHistory()">Historique des versions</button>
-        <button type="button" class="action-btn" (click)="export('pdf')">Exporter PDF</button>
-        <button type="button" class="action-btn" (click)="export('excel')">Exporter Excel</button>
-
-        <span class="version-chip">{{ currentVersion }}</span>
-        <span class="version-meta">Dernière modification: {{ currentVersionDateLabel }}</span>
-
-        <label class="check-inline">
-            <input type="checkbox" [(ngModel)]="selectionMode" />
-            Sélection multiple
-        </label>
-        <button type="button" class="reset-btn" [disabled]="selectedCellsCount === 0" (click)="clearSelection()">Vider sélection</button>
-    </section>
-
+    <!-- Bannière fallback API -->
     <div class="fallback-banner" *ngIf="servicesFallbackActive || postesFallbackActive">
+        <i class="pi pi-exclamation-triangle"></i>
         <span *ngIf="servicesFallbackActive">Services: mode local</span>
         <span *ngIf="servicesFallbackActive && postesFallbackActive">•</span>
         <span *ngIf="postesFallbackActive">Postes: mode local</span>
-        <small>Vérifie que l’API backend est démarrée sur http://localhost:5239</small>
+        <small>API: http://localhost:5239</small>
     </div>
 
-    <div class="planning-layout">
+    <!-- ══ TOOLBAR ══ -->
+    <app-planning-toolbar
+        [weekLabel]="weekLabel" [currentView]="currentView" [currentFilter]="currentFilter"
+        [loading]="loading" [workflowStatus]="planningData?.workflowStatus ?? null"
+        [userCanValidate]="canValidatePlanning()" [userCanSubmit]="canSubmitWorkflow()"
+        (previousWeek)="previousWeek()" (nextWeek)="nextWeek()" (goToday)="goToday()"
+        (viewChanged)="onViewChanged($event)" (filterChanged)="onFilterChanged($event)"
+        (exportPlanning)="export($event)" (validatePlanning)="validatePlanning()"
+        (submitForValidation)="submitForValidation()">
+    </app-planning-toolbar>
+
+    <!-- ══ WORKFLOWS (Admin) – compact ══ -->
+    <section class="workflow-bar" *ngIf="canManageWorkflows()">
+        <div class="wf-bar-main" (click)="workflowPanelExpanded = !workflowPanelExpanded">
+            <i class="pi pi-cog"></i>
+            <span class="wf-bar-label">Workflows</span>
+            <span class="wf-count-badge" *ngIf="configuredWorkflows.length > 0">{{ configuredWorkflows.length }}</span>
+            <i class="pi wf-chevron" [ngClass]="workflowPanelExpanded ? 'pi-chevron-up' : 'pi-chevron-down'"></i>
+        </div>
+        <button type="button" class="btn-ghost wf-manage-btn" (click)="$event.stopPropagation(); goToWorkflowConfig()">
+            <i class="pi pi-arrow-right"></i> Gérer
+        </button>
+        <div class="wf-chips" *ngIf="workflowPanelExpanded">
+            <span *ngIf="loadingWorkflows" class="wf-loading">Chargement...</span>
+            <span *ngIf="!loadingWorkflows && configuredWorkflows.length === 0" class="wf-empty">
+                Aucun workflow. <button type="button" class="btn-link" (click)="goToWorkflowConfig()">+ Créer</button>
+            </span>
+            <div *ngFor="let wf of configuredWorkflows" class="wf-chip-card" [ngClass]="getWfConfigClass(wf)"
+                 [title]="getWfServiceName(wf) + ' • v' + wf.version">
+                <span class="wf-dot" [class.active]="wf.isActive"></span>
+                {{ getWfServiceName(wf) }} — {{ (wf.steps.length || 0) }} étape(s)
+                <span class="wf-status-tag" [class.active]="wf.isActive">{{ wf.isActive ? 'Actif' : 'Inactif' }}</span>
+            </div>
+        </div>
+    </section>
+
+    <div class="planning-layout" [class.rules-collapsed]="rulesPanelCollapsed">
         <app-personnel-list
             [personnel]="filteredPersonnel"
             [postes]="filteredPostesCatalog"
@@ -151,7 +173,8 @@
             [rules]="planningData?.rules || []"
             [conflicts]="planningData?.conflicts || []"
             [stats]="stats"
-            (resolveConflict)="resolveConflict($event)">
+            (resolveConflict)="resolveConflict($event)"
+            (collapsedChange)="rulesPanelCollapsed = $event">
         </app-rules-panel>
     </div>
 
@@ -163,7 +186,8 @@
         <span>Dernière sauvegarde: <strong>{{ lastSavedAt ? (lastSavedAt | date:'dd/MM/yyyy HH:mm:ss') : '-' }}</strong></span>
     </section>
 
-    <section class="overview-section">
+    <!-- Overview debug : Admin uniquement -->
+    <section class="overview-section" *ngIf="isAdmin()">
         <h3>Planning en base (overview)</h3>
         <div *ngIf="loadingOverview" class="overview-loading">Chargement...</div>
         <div *ngIf="!loadingOverview && planningOverviewRows.length === 0" class="overview-empty">Aucune ligne trouvée pour ce service et cette période.</div>

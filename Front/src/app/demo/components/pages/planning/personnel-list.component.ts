@@ -4,7 +4,7 @@ import { Assignment, DragPlanningItem, Personnel, PlanningPoste, ShiftType } fro
 @Component({
     selector: 'app-personnel-list',
     templateUrl: './personnel-list.component.html',
-    styleUrls: ['./personnel-list.component.css']
+    styleUrls: ['./personnel-list.component.scss']
 })
 export class PersonnelListComponent implements OnChanges {
     @Input() personnel: Personnel[] = [];
@@ -18,18 +18,35 @@ export class PersonnelListComponent implements OnChanges {
     searchTerm = '';
     statusFilter: 'all' | 'disponible' | 'conges' | 'formation' = 'all';
     selectedCategory: 'all' | 'medecin' | 'infirmier' | 'autre' | 'vacant' = 'all';
+    // specialty filter (pills)
+    specialtyFilter: string = 'all';
 
     shiftByPerson: Record<string, ShiftType> = {};
     usersExpanded = true;
     postesExpanded = true;
     posteTypeFilter: 'all' | ShiftType = 'all';
     selectedPosteIdForBulk = '';
+
+    readonly posteTypeOptions: { key: 'all' | ShiftType; label: string }[] = [
+        { key: 'all',        label: 'Tous'       },
+        { key: 'jour',       label: 'Jour'       },
+        { key: 'nuit',       label: 'Nuit'       },
+        { key: 'garde',      label: 'Garde'      },
+        { key: 'astreinte',  label: 'Astreinte'  },
+        { key: 'repos',      label: 'Repos'      },
+    ];
     selectedPosteForDrag: PlanningPoste | null = null;
 
     ngOnChanges(changes: SimpleChanges): void {
         if (changes['personnel']) {
             for (const person of this.personnel) {
                 this.shiftByPerson[person.id] = this.shiftByPerson[person.id] || 'jour';
+            }
+            // Reset specialty & category filters when the service (personnel list) changes
+            if (!changes['personnel'].firstChange) {
+                this.specialtyFilter = 'all';
+                this.selectedCategory = 'all';
+                this.statusFilter = 'all';
             }
         }
     }
@@ -50,9 +67,35 @@ export class PersonnelListComponent implements OnChanges {
         return this.personnel.filter(person => {
             const matchesCategory = this.selectedCategory === 'all' || person.category === this.selectedCategory;
             const matchesStatus = this.statusFilter === 'all' || person.status === this.statusFilter;
+            const matchesSpecialty = this.specialtyFilter === 'all' || (person.specialty || '').toLowerCase() === this.specialtyFilter;
             const matchesTerm = !term || `${person.prenom} ${person.nom} ${person.role}`.toLowerCase().includes(term);
-            return matchesCategory && matchesStatus && matchesTerm;
+            return matchesCategory && matchesStatus && matchesSpecialty && matchesTerm;
         });
+    }
+
+    /**
+     * Distinct specialties present in the current personnel list.
+     * Returns array of { key, label, count }
+     */
+    get specialties() {
+        const counts: Record<string, number> = {};
+        for (const p of this.personnel) {
+            const key = (p.specialty || '').toLowerCase() || 'autre';
+            counts[key] = (counts[key] || 0) + 1;
+        }
+
+        const items = Object.keys(counts).map(k => ({ key: k, label: k === 'autre' ? 'Autres' : this.titleCase(k), count: counts[k] }));
+        // place 'all' first
+        items.sort((a, b) => (a.key === 'all' ? -1 : b.key === 'all' ? 1 : a.label.localeCompare(b.label)));
+        return [{ key: 'all', label: 'Tous', count: this.personnel.length }, ...items];
+    }
+
+    setSpecialty(key: string): void {
+        this.specialtyFilter = key;
+    }
+
+    private titleCase(s: string) {
+        return s.replace(/(^|\s)\S/g, t => t.toUpperCase());
     }
 
     get filteredPostes(): PlanningPoste[] {
@@ -83,14 +126,19 @@ export class PersonnelListComponent implements OnChanges {
     }
 
     toPosteDragItem(poste: PlanningPoste): DragPlanningItem {
+        const isNonWorkingType = poste.type === 'repos' || poste.type === 'conges';
         return {
             source: 'list',
             posteId: poste.id,
-            posteLabel: `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
+            posteLabel: isNonWorkingType ? poste.nom : `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
             shiftType: poste.type,
-            startTime: poste.heureDebut,
-            endTime: poste.heureFin
+            startTime: isNonWorkingType ? undefined : poste.heureDebut,
+            endTime: isNonWorkingType ? undefined : poste.heureFin
         };
+    }
+
+    isNonWorkingType(type?: string): boolean {
+        return type === 'repos' || type === 'conges';
     }
 
     getInitials(person: Personnel): string {

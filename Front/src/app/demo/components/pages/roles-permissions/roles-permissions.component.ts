@@ -1,6 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { RolesPermissionsApiService } from 'src/app/demo/service/roles-permissions-api.service';
+import { RbacService } from 'src/app/demo/service/rbac.service';
 
 // Interfaces
 export interface Permission {
@@ -76,6 +77,7 @@ export class RolesPermissionsComponent implements OnInit {
   
   // Utilisateurs du rôle
   roleUsers: RoleUser[] = [];
+  roleUsersLoaded: boolean = false;
   
   // Historique
   roleHistory: RoleHistory[] = [];
@@ -116,7 +118,8 @@ export class RolesPermissionsComponent implements OnInit {
 
   constructor(
     private messageService: MessageService,
-    private rolesPermissionsApi: RolesPermissionsApiService
+    private rolesPermissionsApi: RolesPermissionsApiService,
+    public rbac: RbacService
   ) {}
 
   ngOnInit(): void {
@@ -174,12 +177,16 @@ export class RolesPermissionsComponent implements OnInit {
   }
 
   loadRoleUsers(roleId: string): void {
+    this.roleUsersLoaded = false;
+
     this.rolesPermissionsApi.getRoleUsers(roleId).subscribe({
       next: (users) => {
         this.roleUsers = users || [];
+        this.roleUsersLoaded = true;
       },
       error: () => {
         this.roleUsers = [];
+        this.roleUsersLoaded = true;
       }
     });
   }
@@ -232,8 +239,67 @@ export class RolesPermissionsComponent implements OnInit {
   selectRole(role: Role): void {
     this.selectedRole = role;
     this.activeTab = 'permissions';
+    this.roleUsers = [];
+    this.roleUsersLoaded = false;
+    this.roleHistory = [];
     this.loadRoleUsers(role.id);
     this.loadRoleHistory(role.id);
+  }
+
+  getSelectedRoleUsersCount(): number {
+    if (!this.selectedRole) {
+      return 0;
+    }
+
+    if (this.roleUsers.length > 0) {
+      return this.roleUsers.length;
+    }
+
+    return this.selectedRole.usersCount;
+  }
+
+  getRoleUsersPreview(limit: number = 5): RoleUser[] {
+    return this.roleUsers.slice(0, limit);
+  }
+
+  getRemainingRoleUsersCount(limit: number = 5): number {
+    const visible = Math.min(limit, this.roleUsers.length);
+    return Math.max(0, this.getSelectedRoleUsersCount() - visible);
+  }
+
+  getParentRole(role: Role | null): Role | null {
+    if (!role?.parentRoleId) {
+      return null;
+    }
+
+    return this.roles.find(item => item.id === role.parentRoleId) || null;
+  }
+
+  getChildRoles(role: Role | null): Role[] {
+    if (!role) {
+      return [];
+    }
+
+    return this.roles.filter(item => item.parentRoleId === role.id);
+  }
+
+  getInheritedPermissionsCount(role: Role | null): number {
+    const parentRole = this.getParentRole(role);
+    if (!role || !parentRole) {
+      return 0;
+    }
+
+    return Array.from(parentRole.permissions.entries())
+      .filter(([permissionId, level]) => level !== 'none' && (role.permissions.get(permissionId) || 'none') === 'none')
+      .length;
+  }
+
+  hasInheritance(role: Role | null): boolean {
+    return !!role && (!!this.getParentRole(role) || this.getChildRoles(role).length > 0);
+  }
+
+  getAvailableParentRoles(): Role[] {
+    return this.roles.filter(role => role.id !== this.selectedRole?.id);
   }
 
   deselectRole(): void {
@@ -251,8 +317,31 @@ export class RolesPermissionsComponent implements OnInit {
   }
 
   getPermissionLevel(permissionId: string): 'none' | 'read' | 'write' | 'validate' | 'admin' {
-    if (!this.selectedRole) return 'none';
-    return this.selectedRole.permissions.get(permissionId) || 'none';
+    return this.getEffectivePermissionLevel(this.selectedRole, permissionId);
+  }
+
+  private getEffectivePermissionLevel(
+    role: Role | null,
+    permissionId: string,
+    visited: Set<string> = new Set()
+  ): 'none' | 'read' | 'write' | 'validate' | 'admin' {
+    if (!role || visited.has(role.id)) {
+      return 'none';
+    }
+
+    visited.add(role.id);
+
+    const directLevel = role.permissions.get(permissionId);
+    if (directLevel !== undefined) {
+      return directLevel;
+    }
+
+    const parentRole = this.getParentRole(role);
+    if (!parentRole) {
+      return 'none';
+    }
+
+    return this.getEffectivePermissionLevel(parentRole, permissionId, visited);
   }
 
   setPermissionLevel(permissionId: string, level: 'none' | 'read' | 'write' | 'validate' | 'admin'): void {
@@ -288,7 +377,7 @@ export class RolesPermissionsComponent implements OnInit {
     });
   }
 
-  setAllPermissions(level: 'none' | 'read' | 'write'): void {
+  setAllPermissions(level: 'none' | 'read' | 'write' | 'validate' | 'admin'): void {
     if (!this.selectedRole) return;
     
     this.permissionCategories.forEach(category => {
@@ -401,11 +490,11 @@ export class RolesPermissionsComponent implements OnInit {
       return;
     }
     
-    if (this.selectedRole.usersCount > 0) {
+    if (this.getSelectedRoleUsersCount() > 0) {
       this.messageService.add({
         severity: 'warn',
         summary: 'Rôle utilisé',
-        detail: `Ce rôle est attribué à ${this.selectedRole.usersCount} utilisateurs`
+        detail: `Ce rôle est attribué à ${this.getSelectedRoleUsersCount()} utilisateurs`
       });
       return;
     }
@@ -436,13 +525,14 @@ export class RolesPermissionsComponent implements OnInit {
 
   saveRole(): void {
     if (this.showCreateRoleModal) {
+      const parentRoleId = this.roleForm.parentRoleId || null;
       this.rolesPermissionsApi.createRole({
         name: this.roleForm.name,
         description: this.roleForm.description,
         type: this.roleForm.type,
         color: this.roleForm.color,
         icon: this.roleForm.icon,
-        parentRoleId: this.roleForm.parentRoleId,
+        parentRoleId,
         isActive: this.roleForm.isActive
       }).subscribe({
         next: (newRoleRaw) => {
@@ -475,12 +565,13 @@ export class RolesPermissionsComponent implements OnInit {
         }
       });
     } else if (this.showEditRoleModal && this.selectedRole) {
+      const parentRoleId = this.roleForm.parentRoleId || null;
       this.rolesPermissionsApi.updateRole(this.selectedRole.id, {
         name: this.roleForm.name,
         description: this.roleForm.description,
         color: this.roleForm.color,
         icon: this.roleForm.icon,
-        parentRoleId: this.roleForm.parentRoleId,
+        parentRoleId,
         isActive: this.roleForm.isActive
       }).subscribe({
         next: (updatedRoleRaw) => {
@@ -535,10 +626,7 @@ export class RolesPermissionsComponent implements OnInit {
     this.rolesPermissionsApi.removeUser(this.selectedRole.id, userId).subscribe({
       next: () => {
         this.roleUsers = this.roleUsers.filter(u => u.id !== userId);
-        if (this.selectedRole) {
-          this.selectedRole.usersCount = Math.max(0, this.selectedRole.usersCount - 1);
-          this.updateStats();
-        }
+        this.syncSelectedRoleUsersCount();
 
         this.loadRoleHistory(this.selectedRole!.id);
 
@@ -569,6 +657,27 @@ export class RolesPermissionsComponent implements OnInit {
 
   getRoleIcon(role: Role): string {
     return role.icon || 'pi-users';
+  }
+
+  private syncSelectedRoleUsersCount(): void {
+    if (!this.selectedRole) {
+      return;
+    }
+
+    const nextCount = this.roleUsers.length;
+    this.selectedRole.usersCount = nextCount;
+
+    const matchingRole = this.roles.find(role => role.id === this.selectedRole?.id);
+    if (matchingRole) {
+      matchingRole.usersCount = nextCount;
+    }
+
+    const matchingFilteredRole = this.filteredRoles.find(role => role.id === this.selectedRole?.id);
+    if (matchingFilteredRole) {
+      matchingFilteredRole.usersCount = nextCount;
+    }
+
+    this.updateStats();
   }
 
   exportRoles(): void {

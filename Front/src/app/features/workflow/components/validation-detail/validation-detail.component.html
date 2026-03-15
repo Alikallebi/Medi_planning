@@ -146,3 +146,104 @@
     (confirm)="onDemandeConfirm($event)"
     (cancel)="closeModals()">
 </app-demande-modification-modal>
+
+<!-- ══════════════════════════════════════════════════════════════
+     MODALE — Planning en lecture seule
+     ══════════════════════════════════════════════════════════════ -->
+<div class="planning-modal-overlay" *ngIf="showPlanningModal" (click)="fermerPlanningModal()">
+    <div class="planning-modal-panel" (click)="$event.stopPropagation()">
+
+        <!-- ── En-tête ──────────────────────────────────────────────────── -->
+        <div class="modal-header">
+            <div class="modal-title">
+                <div class="modal-icon">📅</div>
+                <div class="modal-title-text">
+                    <h2>Planning — {{ planning?.serviceName }}</h2>
+                    <div class="modal-subtitle">
+                        <span>Semaine du {{ planningModalWeekLabel }}</span>
+                        <span class="modal-sep">·</span>
+                        <span class="modal-status-badge" [ngClass]="planningModalStatusClass">
+                            {{ planning?.workflowStatus }}
+                        </span>
+                        <span class="modal-sep">·</span>
+                        <span class="modal-count-chip">
+                            {{ planning?.assignments?.length || 0 }} affectation(s)
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <button type="button" class="modal-close-btn" (click)="fermerPlanningModal()" title="Fermer">×</button>
+        </div>
+
+        <!-- ── Corps ────────────────────────────────────────────────────── -->
+        <div class="modal-body">
+
+            <!-- État vide -->
+            <div class="empty-state" *ngIf="!planning?.assignments?.length">
+                <span class="empty-icon">📋</span>
+                <p>Aucune affectation enregistrée pour ce planning.</p>
+            </div>
+
+            <!-- Grille planning : lignes = personnel, colonnes = jours -->
+            <ng-container *ngIf="planning?.assignments?.length">
+                <div class="pg-grid-wrapper">
+                    <div class="pg-grid">
+
+                        <!-- En-têtes colonnes -->
+                        <div class="pg-header-name">
+                            <i class="pi pi-users"></i> Personnel
+                        </div>
+                        <div class="pg-header-day"
+                             *ngFor="let day of planningModalDays; let d = index"
+                             [class.pg-weekend]="d >= 5">
+                            <span class="pg-header-day-name">{{ day }}</span>
+                            <span class="pg-header-day-date">{{ planningModalDayDateLabel(d) }}</span>
+                        </div>
+
+                        <!-- Ligne par personnel -->
+                        <ng-container *ngFor="let row of planningModalRows; let i = index">
+
+                            <!-- Colonne nom + avatar -->
+                            <div class="pg-name-cell" [class.alt-row]="i % 2 === 1">
+                                <div class="pg-avatar" [style.background]="row.avatarColor">
+                                    {{ row.initials }}
+                                </div>
+                                <div class="pg-name-info">
+                                    <span class="pg-fullname">{{ row.prenom }} {{ row.nom }}</span>
+                                </div>
+                            </div>
+
+                            <!-- Cellules par jour -->
+                            <div class="pg-day-cell"
+                                 [class.alt-row]="i % 2 === 1"
+                                 [class.pg-weekend]="d >= 5"
+                                 *ngFor="let a of row.assignments; let d = index">
+                                <ng-container *ngIf="a; else emptyCell">
+                                    <div class="pg-shift-card" [ngClass]="'shift-' + a.shiftType">
+                                        <span class="pg-shift-badge">
+                                            {{ shiftIcon(a.shiftType) }} {{ shiftLabel(a.shiftType) }}
+                                        </span>
+                                        <span class="pg-shift-poste" *ngIf="a.posteLabel">
+                                            {{ a.posteLabel }}
+                                        </span>
+                                    </div>
+                                </ng-container>
+                                <ng-template #emptyCell>
+                                    <span class="pg-empty">—</span>
+                                </ng-template>
+                            </div>
+
+                        </ng-container>
+                    </div>
+                </div>
+            </ng-container>
+
+        </div>
+
+        <!-- ── Pied de modale ────────────────────────────────────────────── -->
+        <div class="modal-footer">
+            <span class="readonly-badge">🔒 Lecture seule</span>
+            <button type="button" class="btn btn-close-modal" (click)="fermerPlanningModal()">Fermer</button>
+        </div>
+    </div>
+</div>

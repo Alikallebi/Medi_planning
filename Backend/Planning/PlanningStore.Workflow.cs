@@ -13,46 +13,22 @@ public sealed partial class PlanningStore
         await connection.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync();
 
+        // EnsureWeek crée la ligne dans planning_weeks si elle n'existe pas
         var weekId = await EnsureWeekAsync(connection, serviceId, normalizedServiceName, start, end, tx);
 
-        const string updateSql = @"
-UPDATE planning_weeks
-SET workflow_status = @status, workflow_submitted_at = @submittedAt
-WHERE id = @weekId;";
-
-        await using var cmd = new MySqlCommand(updateSql, connection, tx);
-        cmd.Parameters.AddWithValue("@status", "submitted");
-        cmd.Parameters.AddWithValue("@submittedAt", DateTime.UtcNow);
-        cmd.Parameters.AddWithValue("@weekId", weekId);
-        await cmd.ExecuteNonQueryAsync();
-
         await tx.CommitAsync();
-
         return weekId;
     }
 
     public async Task UpdatePlanningWorkflowStatusAsync(string serviceId, DateTime weekStart, DateTime? weekEnd, string status)
     {
+        // Cette méthode est conservée pour compatibilité
+        // Le statut réel est géré par PlanningStore.WorkflowExecution.cs via la colonne 'statut'
+        _ = status; // suppress unused warning
         var (start, end) = NormalizePeriod(weekStart, weekEnd);
-
         await using var connection = new MySqlConnection(_connectionString);
         await connection.OpenAsync();
-
-        var weekId = await FindWeekIdAsync(connection, serviceId, start, end);
-        if (string.IsNullOrEmpty(weekId))
-        {
-            return;
-        }
-
-        const string updateSql = @"
-UPDATE planning_weeks
-SET workflow_status = @status
-WHERE id = @weekId;";
-
-        await using var cmd = new MySqlCommand(updateSql, connection);
-        cmd.Parameters.AddWithValue("@status", status);
-        cmd.Parameters.AddWithValue("@weekId", weekId);
-        await cmd.ExecuteNonQueryAsync();
+        await FindWeekIdAsync(connection, serviceId, start, end); // juste vérifier que la semaine existe
     }
 
     public async Task<WeekInfo?> GetWeekInfoAsync(string serviceId, DateTime weekStart, DateTime? weekEnd = null)
@@ -69,7 +45,7 @@ SELECT
     service_name,
     week_start,
     week_end,
-    workflow_status,
+    COALESCE(NULLIF(statut, 'BROUILLON'), workflow_status) AS workflow_status,
     workflow_submitted_at,
     created_at
 FROM planning_weeks

@@ -164,7 +164,8 @@ public sealed partial class StaffStore
             ["notifPush"] = payload.NotifPush,
             ["rappelPlanning"] = payload.RappelPlanning,
             ["notifModifications"] = payload.NotifModifications,
-            ["recevoirRapports"] = payload.RecevoirRapports
+            ["recevoirRapports"] = payload.RecevoirRapports,
+            ["photo"] = payload.Photo
         };
 
         return JsonSerializer.Serialize(profile);

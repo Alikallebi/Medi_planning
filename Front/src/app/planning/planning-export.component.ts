@@ -357,8 +357,8 @@ export class PlanningExportService {
   `]
 })
 export class PlanningExportComponent implements OnInit {
-  serviceId: string = 'S001';
-  serviceName: string = 'Service Cardiologie';
+  serviceId: string = '';
+  serviceName: string = '';
   weekStart: Date = new Date();
   weekEnd?: Date;
   loading: boolean = false;
@@ -376,6 +376,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onPreviewHtml(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.previewHtml(
       this.serviceId,
@@ -391,6 +394,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onDownloadHtml(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.download(
       this.serviceId,
@@ -407,6 +413,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onPrintHtml(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.printHtml(
       this.serviceId,
@@ -422,6 +431,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onDownloadPdf(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.download(
       this.serviceId,
@@ -438,6 +450,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onDownloadExcel(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.download(
       this.serviceId,
@@ -454,6 +469,9 @@ export class PlanningExportComponent implements OnInit {
   }
 
   onDownloadCsv(): void {
+    if (!this.validateServiceSelection()) {
+      return;
+    }
     this.loading = true;
     this.exportService.download(
       this.serviceId,
@@ -480,5 +498,20 @@ export class PlanningExportComponent implements OnInit {
       detail: message,
       life: 3000
     });
+  }
+
+  private validateServiceSelection(): boolean {
+    if (this.serviceId && this.serviceName) {
+      return true;
+    }
+
+    this.messageService.add({
+      severity: 'warn',
+      summary: 'Service requis',
+      detail: 'Veuillez sélectionner un service avant d\'exporter le planning.',
+      life: 3500
+    });
+
+    return false;
   }
 }

@@ -4,6 +4,7 @@ export type WorkflowRole =
     | 'CHEF_SERVICE'
     | 'CHEF_POLE'
     | 'VALIDATEUR_RH'
+    | 'PLANIFICATEUR_RH'
     | 'PLANIFICATEUR_URGENCE'
     | 'SUPERVISEUR_INTERNES'
     | 'STAFF';

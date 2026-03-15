@@ -14,19 +14,39 @@
     (mousedown)="onSelectionStart()"
     (mouseenter)="onSelectionEnter()"
     (mouseup)="onSelectionEnd()">
-    <div *ngIf="assignment" class="assignment-card" [ngClass]="['shift-' + assignment.shiftType, hasConflict ? 'shift-conflict' : '']" appDragDrop [dragData]="toDragItem()">
-        <span class="shift-line" [title]="assignment.posteLabel || compactLine">{{ compactLine }}</span>
-        <i *ngIf="hasConflict" class="pi pi-exclamation-triangle"></i>
-        <span *ngIf="isVacation" class="emoji">🏖️</span>
+
+    <!-- Assignment card -->
+    <div *ngIf="assignment"
+         class="assignment-card"
+         [ngClass]="['shift-' + assignment.shiftType, hasConflict ? 'shift-conflict' : '']"
+         appDragDrop [dragData]="toDragItem()">
+
+        <div class="shift-icon-wrap">
+            <i class="pi" [ngClass]="shiftIcon"></i>
+        </div>
+
+        <div class="shift-content">
+            <span class="shift-label-text">{{ shiftLabel }}</span>
+            <span class="shift-time" *ngIf="assignment.startTime && assignment.endTime">
+                {{ assignment.startTime }}–{{ assignment.endTime }}
+            </span>
+            <span class="shift-poste" *ngIf="assignment.posteLabel && !assignment.startTime">
+                {{ assignment.posteLabel }}
+            </span>
+        </div>
+
+        <span *ngIf="isVacation" class="emoji-flag">🏖️</span>
+        <i *ngIf="hasConflict" class="pi pi-exclamation-triangle conflict-badge"></i>
     </div>
 
+    <!-- Empty / rest day drop zone -->
     <div *ngIf="!assignment" class="empty-drop-zone">
-        <span *ngIf="isVacation" class="emoji">🏖️</span>
-        <span *ngIf="isRestDay && !isVacation" class="emoji">😴</span>
-        <span *ngIf="!isVacation && !isRestDay">Glisser ici</span>
+        <span *ngIf="isVacation" class="emoji-flag">🏖️</span>
+        <span *ngIf="isRestDay && !isVacation" class="emoji-flag">😴</span>
+        <ng-container *ngIf="!isVacation && !isRestDay">
+            <i class="pi pi-plus-circle drop-icon"></i>
+            <span class="drop-label">Glisser ici</span>
+        </ng-container>
     </div>
 
-    <div class="cell-warning" *ngIf="hasConflict">
-        ⚠️
-    </div>
 </div>

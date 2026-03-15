@@ -12,9 +12,11 @@
         <div class="header-actions">
             <button pButton label="Nouvelle règle" icon="pi pi-plus" 
                     class="p-button-primary" 
+                    *ngIf="rbac.canEdit('planification.regles')"
                     (click)="nouvelleRegleAction()"></button>
             <button pButton label="Importer" icon="pi pi-upload" 
                     class="p-button-outlined" 
+                    *ngIf="rbac.canEdit('planification.regles')"
                     (click)="importerRegles()"></button>
             <button pButton label="Exporter" icon="pi pi-download" 
                     class="p-button-outlined" 
@@ -171,17 +173,20 @@
                         <div class="detail-actions">
                             <button pButton label="Modifier" icon="pi pi-pencil" 
                                     class="p-button-sm" 
+                                    *ngIf="rbac.canEdit('planification.regles')"
                                     (click)="modifierRegle()"></button>
                             <button pButton 
                                     [label]="regleSelectionnee.statut === StatutRegle.ACTIVE ? 'Désactiver' : 'Activer'" 
                                     [icon]="regleSelectionnee.statut === StatutRegle.ACTIVE ? 'pi pi-pause' : 'pi pi-play'" 
                                     class="p-button-sm p-button-secondary" 
+                                    *ngIf="rbac.canEdit('planification.regles')"
                                     (click)="toggleStatutRegle()"></button>
                             <button pButton label="Tester" icon="pi pi-flask" 
                                     class="p-button-sm p-button-secondary" 
                                     (click)="testerRegle()"></button>
                             <button pButton label="Dupliquer" icon="pi pi-copy" 
                                     class="p-button-sm p-button-secondary" 
+                                    *ngIf="rbac.canEdit('planification.regles')"
                                     (click)="dupliquerRegle()"></button>
                         </div>
                     </div>
@@ -290,6 +295,7 @@
                                     <button pButton label="Ajouter une exception" 
                                             icon="pi pi-plus" 
                                             class="p-button-sm" 
+                                            *ngIf="rbac.canEdit('planification.regles')"
                                             (click)="ajouterException()"></button>
                                 </div>
 
@@ -300,6 +306,7 @@
                                             <div>
                                                 <button pButton icon="pi pi-trash" 
                                                         class="p-button-sm p-button-text p-button-danger" 
+                                                        *ngIf="rbac.canEdit('planification.regles')"
                                                         (click)="supprimerException(exception)" 
                                                         pTooltip="Révoquer"></button>
                                             </div>

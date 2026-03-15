@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Backend.Staff;
+using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Workflow;
 
@@ -467,6 +468,7 @@ public class WorkflowStore
             // Validateur RH - plusieurs variantes
             ["validateur-rh"] = new[] { "validateur-rh", "validateur_rh", "Validateur RH", "RH", "Admin RH", "rh", "VALIDATEUR_RH", "ADMIN_RH", "admin_rh" },
             ["admin_rh"] = new[] { "validateur-rh", "validateur_rh", "Validateur RH", "RH", "Admin RH", "rh", "VALIDATEUR_RH", "ADMIN_RH", "admin_rh" },
+            ["planificateur-rh"] = new[] { "planificateur-rh", "planificateur_rh", "Planificateur RH", "PLANIFICATEUR_RH", "VALIDATEUR_RH", "validateur-rh", "Admin RH", "admin_rh", "RH", "rh" },
             
             // Super Admin - plusieurs variantes
             ["super-admin"] = new[] { "super-admin", "super_admin", "Super Admin", "Administrateur", "superadmin", "SUPER_ADMIN", "super_admin" },
@@ -540,7 +542,8 @@ public class WorkflowStore
         DateTime weekStart,
         DateTime? weekEnd,
         List<AssignmentItem>? assignments,
-        string createdBy)
+        string createdBy,
+        string? operationContext = null)
     {
         var planningId = _nextPlanningId++;
 
@@ -576,6 +579,10 @@ public class WorkflowStore
 
         // Créer des notifications pour les validateurs RH
         var message = $"Nouveau planning créé par {createdBy} pour {serviceName} (semaine du {weekStart:dd/MM/yyyy})";
+        if (!string.IsNullOrWhiteSpace(operationContext))
+        {
+            message += $" {operationContext}";
+        }
         
         await CreateNotificationsForRoleAsync(planningId, "validateur-rh", NotificationType.WORKFLOW_SUBMITTED, message);
         await CreateNotificationsForRoleAsync(planningId, "super-admin", NotificationType.WORKFLOW_SUBMITTED, message);
@@ -685,4 +692,143 @@ public class WorkflowStore
         _dbContext.Notifications.Add(notification);
         await _dbContext.SaveChangesAsync();
     }
+
+    // ========== WORKFLOW CONFIG ==========
+
+    public async Task<IReadOnlyList<WorkflowConfigItem>> GetAllConfigsAsync()
+    {
+        var configs = await _dbContext.WorkflowConfigs
+            .Include(c => c.Etapes)
+            .ToListAsync();
+        return configs.Select(ToConfigItem).ToList().AsReadOnly();
+    }
+
+    public async Task<WorkflowConfigItem?> GetConfigByServiceAsync(int serviceId)
+    {
+        // Chercher d'abord la config active pour ce service
+        var config = await _dbContext.WorkflowConfigs
+            .Include(c => c.Etapes)
+            .FirstOrDefaultAsync(c => c.ServiceId == serviceId && c.IsActive);
+        // Fallback : prendre n'importe quelle config du service (même inactive)
+        config ??= await _dbContext.WorkflowConfigs
+            .Include(c => c.Etapes)
+            .OrderByDescending(c => c.UpdatedAt ?? c.CreatedAt)
+            .FirstOrDefaultAsync(c => c.ServiceId == serviceId);
+        return config == null ? null : ToConfigItem(config);
+    }
+
+    public async Task<WorkflowConfigItem> CreateConfigAsync(CreateWorkflowConfigDTO dto)
+    {
+        var config = new WorkflowConfigDb
+        {
+            ServiceId = dto.ServiceId,
+            ServiceName = dto.ServiceName,
+            IsActive = dto.IsActive,
+            Version = 1,
+            SuperAdminFinalRequired = true,
+            CreatedBy = "admin",
+            CreatedAt = DateTime.UtcNow,
+            Etapes = dto.Etapes.Select(e => new WorkflowConfigEtapeDb
+            {
+                Ordre = e.Ordre,
+                Label = e.Label,
+                RoleValidateur = e.RoleValidateur,
+                ValidateurSpecifiqueId = e.ValidateurSpecifiqueId,
+                DelaiMaxHeures = e.DelaiMaxHeures,
+                IsFinalApproval = false,
+                IsActive = true
+            }).ToList()
+        };
+        _dbContext.WorkflowConfigs.Add(config);
+        await _dbContext.SaveChangesAsync();
+        return ToConfigItem(config);
+    }
+
+    public async Task<WorkflowConfigItem?> UpdateConfigAsync(int id, CreateWorkflowConfigDTO dto)
+    {
+        var config = await _dbContext.WorkflowConfigs
+            .Include(c => c.Etapes)
+            .FirstOrDefaultAsync(c => c.Id == id);
+        if (config == null) return null;
+
+        _dbContext.WorkflowConfigEtapes.RemoveRange(config.Etapes);
+        config.ServiceId = dto.ServiceId;
+        if (!string.IsNullOrEmpty(dto.ServiceName))
+            config.ServiceName = dto.ServiceName;
+        config.IsActive = dto.IsActive;
+        config.Version += 1;
+        config.UpdatedBy = "admin";
+        config.UpdatedAt = DateTime.UtcNow;
+        config.Etapes = dto.Etapes.Select(e => new WorkflowConfigEtapeDb
+        {
+            Ordre = e.Ordre,
+            Label = e.Label,
+            RoleValidateur = e.RoleValidateur,
+            ValidateurSpecifiqueId = e.ValidateurSpecifiqueId,
+            DelaiMaxHeures = e.DelaiMaxHeures,
+            IsFinalApproval = false,
+            IsActive = true
+        }).ToList();
+        await _dbContext.SaveChangesAsync();
+        return ToConfigItem(config);
+    }
+
+    public async Task<bool> DeleteConfigAsync(int id)
+    {
+        var config = await _dbContext.WorkflowConfigs.FindAsync(id);
+        if (config == null) return false;
+        _dbContext.WorkflowConfigs.Remove(config);
+        await _dbContext.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<WorkflowConfigItem?> ActivateConfigAsync(int id)
+    {
+        var config = await _dbContext.WorkflowConfigs
+            .Include(c => c.Etapes)
+            .FirstOrDefaultAsync(c => c.Id == id);
+        if (config == null) return null;
+        config.IsActive = true;
+        config.UpdatedBy = "admin";
+        config.UpdatedAt = DateTime.UtcNow;
+        await _dbContext.SaveChangesAsync();
+        return ToConfigItem(config);
+    }
+
+    private static readonly Dictionary<string, string> _roleLabels = new()
+    {
+        { "CHEF_SERVICE",           "Chef de Service" },
+        { "CHEF_POLE",              "Chef de Pôle" },
+        { "VALIDATEUR_RH",          "Validateur RH" },
+        { "PLANIFICATEUR_RH",       "Planificateur RH" },
+        { "PLANIFICATEUR_URGENCE",  "Planificateur urgence" },
+        { "SUPERVISEUR_INTERNES",   "Superviseur internes" },
+        { "ADMIN_GTA",              "Administrateur GTA" },
+        { "SUPER_ADMIN",            "Super Administrateur" },
+    };
+
+    private static WorkflowConfigItem ToConfigItem(WorkflowConfigDb db) => new WorkflowConfigItem
+    {
+        Id = db.Id,
+        ServiceId = db.ServiceId,
+        ServiceName = db.ServiceName,
+        IsActive = db.IsActive,
+        Version = db.Version,
+        SuperAdminFinalRequired = db.SuperAdminFinalRequired,
+        CreatedBy = db.CreatedBy,
+        UpdatedBy = db.UpdatedBy,
+        CreatedAt = db.CreatedAt,
+        UpdatedAt = db.UpdatedAt,
+        Steps = db.Etapes.OrderBy(e => e.Ordre).Select(e => new WorkflowConfigEtapeItem
+        {
+            Id = e.Id,
+            Order = e.Ordre,
+            Label = !string.IsNullOrEmpty(e.Label) ? e.Label : _roleLabels.GetValueOrDefault(e.RoleValidateur, e.RoleValidateur),
+            ValidatorRole = e.RoleValidateur,
+            ValidatorUserId = e.ValidateurSpecifiqueId?.ToString(),
+            MaxDelayHours = e.DelaiMaxHeures,
+            IsFinalApproval = e.IsFinalApproval,
+            IsActive = e.IsActive
+        }).ToList()
+    };
 }

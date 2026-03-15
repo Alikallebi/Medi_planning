@@ -10,6 +10,7 @@ import { PlanningCellComponent } from './planning-cell.component';
 import { RulesPanelComponent } from './rules-panel.component';
 import { DragDropDirective } from './directives/drag-drop.directive';
 import { DropZoneDirective } from './directives/drop-zone.directive';
+import { ServicePickerComponent } from './service-picker.component';
 
 @NgModule({
     declarations: [
@@ -20,7 +21,8 @@ import { DropZoneDirective } from './directives/drop-zone.directive';
         PlanningCellComponent,
         RulesPanelComponent,
         DragDropDirective,
-        DropZoneDirective
+        DropZoneDirective,
+        ServicePickerComponent
     ],
     imports: [
         CommonModule,

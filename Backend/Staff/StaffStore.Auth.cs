@@ -20,14 +20,14 @@ SELECT
     u.specialite, 
     u.password,
     u.service_id,
-    u.pole_id,
+    COALESCE(u.pole_id, s.pole_id) AS pole_id,
     u.equipe_id,
     s.nom AS service_nom,
     p.nom AS pole_nom,
     e.nom AS equipe_nom
 FROM staff_users u
 LEFT JOIN services s ON u.service_id = s.id
-LEFT JOIN poles p ON u.pole_id = p.id
+LEFT JOIN poles p ON p.id = COALESCE(u.pole_id, s.pole_id)
 LEFT JOIN equipes e ON u.equipe_id = e.id
 WHERE u.email = @email AND u.actif = 1
 LIMIT 1;";

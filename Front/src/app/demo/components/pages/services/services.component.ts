@@ -3,6 +3,7 @@ import { FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { MessageService, ConfirmationService } from 'primeng/api';
 import { StructureService } from './structure.service';
+import { RbacService } from 'src/app/demo/service/rbac.service';
 import {
   EntityStatus,
   EntityType,
@@ -72,7 +73,8 @@ export class ServicesComponent implements OnInit, OnDestroy {
     private structureService: StructureService,
     private fb: FormBuilder,
     private messageService: MessageService,
-    private confirmationService: ConfirmationService
+    private confirmationService: ConfirmationService,
+    public rbac: RbacService
   ) {
     this.poleForm = this.fb.group({
       nom: ['', Validators.required],

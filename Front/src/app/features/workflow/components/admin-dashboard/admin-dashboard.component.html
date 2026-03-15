@@ -2,6 +2,7 @@
     <header class="dashboard-header">
         <h2>📊 DASHBOARD WORKFLOW - SUPER ADMIN</h2>
         <div class="dashboard-actions">
+            <a routerLink="/workflow/workflow-config" class="btn btn-config">⚙️ Config. Workflows</a>
             <a routerLink="/workflow/audit-trail" class="btn btn-audit">📋 Voir l'audit trail complet</a>
             <button type="button" class="btn refresh" [disabled]="isRefreshing" (click)="refresh()">
                 {{ isRefreshing ? 'Actualisation...' : 'Actualiser' }}

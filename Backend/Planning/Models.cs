@@ -81,6 +81,7 @@ public sealed class PlanningData
     public DateTime WeekEnd { get; set; }
     public string? WorkflowStatus { get; set; }
     public int? WorkflowId { get; set; }
+    public int? WeekWorkflowId { get; set; }
     public bool CanSubmit { get; set; } = true;
     public string? SubmittedBy { get; set; }
     public DateTime? SubmittedAt { get; set; }

@@ -74,6 +74,9 @@ export interface PlanningDataResponse {
     serviceName: string;
     weekStart: string;
     weekEnd: string;
+    workflowStatus?: string;
+    workflowId?: number;
+    weekWorkflowId?: number;
     assignments: PlanningAssignment[];
     personnel: PersonnelInfo[];
     rules?: any[];
@@ -215,31 +218,12 @@ export class DashboardService {
         }
         
         if (weekStart) {
-            params = params.set('weekStart', weekStart.toISOString());
+            params = params.set('weekStart', this.toIsoDate(weekStart));
         }
 
         return this.http.get<any[]>(`${this.apiUrl}/api/planning/overview`, { params })
             .pipe(
-                map(rows => {
-                    if (!rows || rows.length === 0) return null;
-                    
-                    // Agréger les données de l'overview
-                    const firstRow = rows[0];
-                    const uniqueAssignments = new Set(rows.map(r => r.assignmentId).filter(id => id));
-                    
-                    return {
-                        serviceId: firstRow.serviceId || serviceId,
-                        serviceName: firstRow.serviceName || 'Service',
-                        weekStart: firstRow.weekStart ? new Date(firstRow.weekStart) : new Date(),
-                        weekEnd: firstRow.weekEnd ? new Date(firstRow.weekEnd) : new Date(),
-                        totalAssignments: uniqueAssignments.size,
-                        conflictCount: 0, // À calculer depuis l'API des conflits
-                        openPositions: 0, // À calculer
-                        occupancyRate: uniqueAssignments.size > 0 
-                            ? Math.round((uniqueAssignments.size / (rows.length || 1)) * 100)
-                            : 0
-                    };
-                }),
+                map(rows => this.buildTemporalOverview(rows, serviceId)),
                 catchError(error => {
                     console.error('Erreur chargement planning overview:', error);
                     return of(null);
@@ -265,35 +249,46 @@ export class DashboardService {
         }
         
         if (weekStart) {
-            params = params.set('weekStart', weekStart.toISOString());
+            params = params.set('weekStart', this.toIsoDate(weekStart));
         }
 
         console.log('🔵 getPlanningOverviewWithPerimeter - params:', params.toString());
 
         return this.http.get<any[]>(`${this.apiUrl}/api/planning/overview`, { params })
             .pipe(
-                map(rows => {
-                    if (!rows || rows.length === 0) return null;
-                    
-                    const firstRow = rows[0];
-                    const uniqueAssignments = new Set(rows.map(r => r.assignmentId).filter(id => id));
-                    
-                    return {
-                        serviceId: firstRow.serviceId || serviceIdOverride || '',
-                        serviceName: firstRow.serviceName || 'Service',
-                        weekStart: firstRow.weekStart ? new Date(firstRow.weekStart) : new Date(),
-                        weekEnd: firstRow.weekEnd ? new Date(firstRow.weekEnd) : new Date(),
-                        totalAssignments: uniqueAssignments.size,
-                        conflictCount: 0,
-                        openPositions: 0,
-                        occupancyRate: uniqueAssignments.size > 0 
-                            ? Math.round((uniqueAssignments.size / (rows.length || 1)) * 100)
-                            : 0
-                    };
-                }),
+                map(rows => this.buildTemporalOverview(rows, serviceIdOverride)),
                 catchError(error => {
                     console.error('Erreur chargement planning overview (avec périmètre):', error);
                     return of(null);
+                })
+            );
+    }
+
+    /**
+     * Récupère les lignes brutes de planning_overview pour pouvoir sélectionner
+     * une semaine cible (ex: dernière semaine validée) côté composant.
+     */
+    getPlanningOverviewRowsWithPerimeter(
+        filter: PerimeterFilter,
+        serviceIdOverride?: string,
+        weekStart?: Date
+    ): Observable<any[]> {
+        let params = this.perimeterService.buildHttpParams(filter);
+
+        if (serviceIdOverride && serviceIdOverride !== 'all') {
+            params = params.set('serviceId', serviceIdOverride);
+        }
+
+        if (weekStart) {
+            params = params.set('weekStart', this.toIsoDate(weekStart));
+        }
+
+        return this.http.get<any[]>(`${this.apiUrl}/api/planning/overview`, { params })
+            .pipe(
+                map(rows => Array.isArray(rows) ? rows : []),
+                catchError(error => {
+                    console.error('Erreur chargement planning overview rows (avec périmètre):', error);
+                    return of([]);
                 })
             );
     }
@@ -364,10 +359,10 @@ export class DashboardService {
         let params = new HttpParams()
             .set('serviceId', serviceId)
             .set('serviceName', serviceName)
-            .set('weekStart', weekStart.toISOString());
+            .set('weekStart', this.toIsoDate(weekStart));
         
         if (weekEnd) {
-            params = params.set('weekEnd', weekEnd.toISOString());
+            params = params.set('weekEnd', this.toIsoDate(weekEnd));
         }
 
         return this.http.get<PlanningDataResponse>(`${this.apiUrl}/api/planning`, { params })
@@ -406,10 +401,10 @@ export class DashboardService {
         // L'API planning nécessite toujours serviceId et serviceName
         params = params.set('serviceId', serviceId);
         params = params.set('serviceName', serviceName);
-        params = params.set('weekStart', weekStart.toISOString());
+        params = params.set('weekStart', this.toIsoDate(weekStart));
 
         if (weekEnd) {
-            params = params.set('weekEnd', weekEnd.toISOString());
+            params = params.set('weekEnd', this.toIsoDate(weekEnd));
         }
 
         console.log('🔵 getPlanningDataWithPerimeter - params:', params.toString());
@@ -423,6 +418,19 @@ export class DashboardService {
                 }),
                 catchError(error => {
                     console.error('❌ Erreur chargement planning avec périmètre:', error);
+                    return of(null);
+                })
+            );
+    }
+
+    /**
+     * Récupère les détails complets d'un planning dans le workflow (étapes, historique)
+     */
+    getWorkflowPlanningDetails(planningId: number): Observable<any> {
+        return this.http.get<any>(`${this.apiUrl}/api/workflow/plannings/${planningId}`)
+            .pipe(
+                catchError(error => {
+                    console.error('❌ Erreur chargement détails workflow:', error);
                     return of(null);
                 })
             );
@@ -443,11 +451,9 @@ export class DashboardService {
 
         // Calcul des statistiques
         const totalStaff = staff.length;
-        const activeStaff = staff.filter(s => s.statut === 'ACTIF' || s.status === 'ACTIF').length;
-        const availableStaff = staff.filter(s => 
-            (s.statut === 'ACTIF' || s.status === 'ACTIF') && 
-            !s.enConges
-        ).length;
+        const isActive = (s: any) => s.actif === true || s.actif === 1 || s.statut === 'ACTIF' || s.status === 'ACTIF';
+        const activeStaff = staff.filter(isActive).length;
+        const availableStaff = staff.filter(s => isActive(s) && !s.enConges).length;
 
         // Statistiques du dashboard
         const stats: DashboardStats = {
@@ -492,13 +498,63 @@ export class DashboardService {
         };
     }
 
+    private buildTemporalOverview(rows: any[] | null | undefined, fallbackServiceId?: string): PlanningOverview | null {
+        if (!rows || rows.length === 0) {
+            return null;
+        }
+
+        const weekRowsByStart = new Map<string, any[]>();
+        for (const row of rows) {
+            const key = String(row?.weekStart ?? '');
+            if (!weekRowsByStart.has(key)) {
+                weekRowsByStart.set(key, []);
+            }
+            weekRowsByStart.get(key)!.push(row);
+        }
+
+        const orderedWeeks = Array.from(weekRowsByStart.entries())
+            .map(([weekStartKey, weekRows]) => ({
+                weekStartKey,
+                weekRows,
+                hasAssignments: weekRows.some(r => !!r?.assignmentId),
+                weekStartDate: new Date(weekRows[0]?.weekStart ?? weekStartKey)
+            }))
+            .sort((a, b) => b.weekStartDate.getTime() - a.weekStartDate.getTime());
+
+        const selectedWeek = orderedWeeks.find(w => w.hasAssignments) ?? orderedWeeks[0];
+        const scopedRows = selectedWeek?.weekRows ?? rows;
+        const firstRow = scopedRows[0];
+        const uniqueAssignments = new Set(scopedRows.map(r => r.assignmentId).filter((id: any) => !!id));
+
+        return {
+            serviceId: firstRow?.serviceId || fallbackServiceId || '',
+            serviceName: firstRow?.serviceName || 'Service',
+            weekStart: firstRow?.weekStart ? new Date(firstRow.weekStart) : new Date(),
+            weekEnd: firstRow?.weekEnd ? new Date(firstRow.weekEnd) : new Date(),
+            totalAssignments: uniqueAssignments.size,
+            conflictCount: 0,
+            openPositions: 0,
+            occupancyRate: uniqueAssignments.size > 0
+                ? Math.round((uniqueAssignments.size / Math.max(scopedRows.length, 1)) * 100)
+                : 0
+        };
+    }
+
+    private toIsoDate(date: Date): string {
+        // Utiliser les composantes locales pour éviter le décalage UTC
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
     /**
      * Mappe le statut du personnel
      */
     private mapStaffStatus(staff: any): 'disponible' | 'indisponible' | 'conges' | 'formation' {
         if (staff.enConges) return 'conges';
         if (staff.enFormation) return 'formation';
-        if (staff.statut === 'ACTIF' || staff.status === 'ACTIF') return 'disponible';
+        if (staff.actif === true || staff.actif === 1 || staff.statut === 'ACTIF' || staff.status === 'ACTIF') return 'disponible';
         return 'indisponible';
     }
 
@@ -510,7 +566,7 @@ export class DashboardService {
             const date = new Date(staff.dateFinConges);
             return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
         }
-        if (staff.statut === 'ACTIF' || staff.status === 'ACTIF') {
+        if (staff.actif === true || staff.actif === 1 || staff.statut === 'ACTIF' || staff.status === 'ACTIF') {
             return 'Maintenant';
         }
         return '—';

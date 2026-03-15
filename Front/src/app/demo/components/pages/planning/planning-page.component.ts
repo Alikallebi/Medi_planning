@@ -1,6 +1,7 @@
 import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
-import { Router } from '@angular/router';
-import { Observable, Subject, forkJoin, map, of, takeUntil } from 'rxjs';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Observable, Subject, concatMap, forkJoin, from, map, of, takeUntil, toArray } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { Assignment, Conflict, DragPlanningItem, DropTargetCell, Personnel, PlanningData, PlanningPoste, PlanningStats, PlanningVersion, ShiftType } from 'src/app/demo/api/planning.models';
 import { CurrentServiceService, MedicalService } from 'src/app/demo/service/current-service.service';
 import { DragDropService } from 'src/app/demo/service/drag-drop.service';
@@ -11,6 +12,9 @@ import { RuleValidationService } from 'src/app/demo/service/rule-validation.serv
 import { StaffService } from 'src/app/demo/service/staff.service';
 import { AuthService } from 'src/app/demo/service/auth.service';
 import { PerimeterService } from 'src/app/demo/service/perimeter.service';
+import { ServiceSelectionService } from 'src/app/demo/service/service-selection.service';
+import { WorkflowConfig } from 'src/app/features/workflow/models';
+import { WorkflowService } from 'src/app/features/workflow/services/workflow.service';
 
 @Component({
     selector: 'app-planning-page',
@@ -49,6 +53,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     memberSearch = '';
     selectedPosteType: 'all' | ShiftType = 'all';
     showMembersOnLeave = true;
+    filterAssignmentStatus: 'all' | 'avec' | 'sans' = 'all';
     servicesFallbackActive = false;
     postesFallbackActive = false;
 
@@ -74,6 +79,12 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
     toasts: PlanningToast[] = [];
     stats: PlanningStats = { occupancyRate: 0, coveredPosts: 0, totalPosts: 0, conflicts: 0 };
+    rulesPanelCollapsed = false;
+
+    /** Configurations workflow créées dans la page workflow-config */
+    configuredWorkflows: WorkflowConfig[] = [];
+    loadingWorkflows = false;
+    workflowPanelExpanded = true;
 
     private undoStack: Assignment[][] = [];
     private redoStack: Assignment[][] = [];
@@ -83,6 +94,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
     constructor(
         private readonly router: Router,
+        private readonly route: ActivatedRoute,
         private readonly currentServiceService: CurrentServiceService,
         private readonly planningService: PlanningService,
         private readonly dragDropService: DragDropService,
@@ -91,15 +103,18 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         private readonly posteService: PosteService,
         private readonly staffService: StaffService,
         private readonly authService: AuthService,
-        private readonly perimeterService: PerimeterService
+        private readonly perimeterService: PerimeterService,
+        private readonly serviceSelectionService: ServiceSelectionService,
+        private readonly workflowConfigService: WorkflowService
     ) {}
 
     canAccessServiceDropdown(): boolean {
         const userContext = this.authService.getCurrentUser();
         if (!userContext?.roleNormalized) return false;
         
-        // Only super-admin, admin-gta, and validateur-rh can change service
-        const allowedRoles = ['super-admin', 'admin-gta', 'validateur-rh'];
+        // super-admin, admin-gta, validateur-rh, planificateur-rh : tous les services
+        // chef-pole : les services de son pôle
+        const allowedRoles = ['super-admin', 'admin-gta', 'validateur-rh', 'planificateur-rh', 'chef-pole'];
         return allowedRoles.includes(userContext.roleNormalized);
     }
 
@@ -113,7 +128,82 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         return userContext?.nomComplet || 'Utilisateur';
     }
 
+    // ─── Helpers rôles ──────────────────────────────────────────────────────────
+
+    /** Super Admin ou Admin GTA */
+    isAdmin(): boolean {
+        const r = this.authService.getCurrentUser()?.roleNormalized;
+        return r === 'super-admin' || r === 'admin-gta';
+    }
+
+    /** Chef de Service */
+    isChefService(): boolean {
+        return this.authService.getCurrentUser()?.roleNormalized === 'chef-service';
+    }
+
+    /** Chef de Pôle */
+    isChefPole(): boolean {
+        return this.authService.getCurrentUser()?.roleNormalized === 'chef-pole';
+    }
+
+    /** Validateur RH */
+    isValidateurRH(): boolean {
+        return this.authService.getCurrentUser()?.roleNormalized === 'validateur-rh';
+    }
+
+    /** Planificateur RH */
+    isPlanificateurRH(): boolean {
+        return this.authService.getCurrentUser()?.roleNormalized === 'planificateur-rh';
+    }
+
+    /** Peut créer/modifier/sauvegarder un planning */
+    canEditPlanning(): boolean {
+        return this.isChefService() || this.isAdmin() || this.isChefPole();
+    }
+
+    /** Peut soumettre un planning au workflow */
+    canSubmitWorkflow(): boolean {
+        return this.isChefService() || this.isAdmin() || this.isChefPole();
+    }
+
+    /** Peut valider (approuver/rejeter) un planning */
+    canValidatePlanning(): boolean {
+        return this.isChefPole() || this.isValidateurRH() || this.isPlanificateurRH() || this.isAdmin();
+    }
+
+    /** Peut gérer les configurations workflow */
+    canManageWorkflows(): boolean {
+        return this.isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────────────
+
     ngOnInit(): void {
+        // Recharger les services avec le rôle de l'utilisateur connecté
+        // (nécessaire si le singleton CurrentServiceService a été créé avant login)
+        this.currentServiceService.reloadServices();
+
+        // Si l'URL contient weekStart=YYYY-MM-DD, naviguer vers cette semaine
+        const weekStartParam = this.route.snapshot.queryParamMap.get('weekStart');
+        if (weekStartParam) {
+            const parsed = new Date(weekStartParam);
+            if (!isNaN(parsed.getTime())) {
+                this.weekStart = this.toMonday(parsed);
+                this.periodStart = new Date(this.weekStart);
+                this.periodEnd = this.toSunday(this.weekStart);
+            }
+        }
+
+        // Si l'URL contient serviceId, sélectionner ce service
+        const serviceIdParam = this.route.snapshot.queryParamMap.get('serviceId');
+        if (serviceIdParam) {
+            this.currentServiceService.setCurrentService(serviceIdParam);
+            const numericId = Number(serviceIdParam);
+            if (!isNaN(numericId) && numericId > 0) {
+                this.serviceSelectionService.setCurrentService(numericId);
+            }
+        }
+
         this.refreshWeekLabels();
 
         this.currentServiceService.services$
@@ -139,6 +229,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this.destroy$))
             .subscribe(service => {
                 this.currentService = service;
+                this.syncDashboardServiceSelection(service);
                 this.loadPlanning();
             });
 
@@ -166,6 +257,14 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             return;
         }
 
+        // Ne pas charger de planning pour l'option virtuelle "Tous les services"
+        // (service_id='all' est une option de navigation, pas un vrai service)
+        if (this.currentService.id === 'all') {
+            this.loading = false;
+            this.planningData = null;
+            return;
+        }
+
         this.loading = true;
 
         // Obtenir le contexte utilisateur et calculer le filtre de périmètre
@@ -173,7 +272,12 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         const filter = this.perimeterService.getPerimeterFilter(userContext);
         console.log('🔐 Planning - Filtre de périmètre appliqué:', filter);
 
-        this.planningService.getPlanningWithPerimeter(filter, this.currentService.id, this.currentService.name, this.periodStart, this.periodEnd)
+        // En mode mois/période, on charge TOUJOURS la semaine courante (weekStart) pour rester
+        // cohérent avec le modèle par semaine de la base de données.
+        const loadEnd = (this.periodMode === 'mois' || this.periodMode === 'personnalisee')
+            ? this.getEffectiveWeekEnd(this.weekStart, this.periodEnd)
+            : this.periodEnd;
+        this.planningService.getPlanningWithPerimeter(filter, this.currentService.id, this.currentService.name, this.weekStart, loadEnd)
             .pipe(takeUntil(this.destroy$))
             .subscribe({
                 next: () => {
@@ -181,6 +285,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
                     this.loadPostesCatalog();
                     this.loadPlanningOverview();
                     this.loadVersionHistory();
+                    this.loadConfiguredWorkflows();
                     this.selectionMode = false;
                     this.selectedCellKeys.clear();
                     this.loading = false;
@@ -191,6 +296,56 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
                 }
             });
     }
+
+    // ─── Configurations workflow ─────────────────────────────────────────────────
+
+    /** Charge toutes les configurations workflow créées dans la page workflow-config. */
+    loadConfiguredWorkflows(): void {
+        this.loadingWorkflows = true;
+        this.workflowConfigService.getWorkflowConfigs()
+            .pipe(
+                takeUntil(this.destroy$),
+                catchError(() => of([]))
+            )
+            .subscribe((configs: WorkflowConfig[]) => {
+                this.loadingWorkflows = false;
+                this.configuredWorkflows = configs;
+            });
+    }
+
+    /** Classe CSS selon l'état actif/inactif du workflow. */
+    getWfConfigClass(wf: WorkflowConfig): string {
+        return wf.isActive ? 'wf-active' : 'wf-inactive';
+    }
+
+    /** Retourne le nom du service associé à un workflow config. */
+    getWfServiceName(wf: WorkflowConfig): string {
+        const svc = this.availableServices.find(s => s.id === wf.serviceId);
+        return svc ? svc.name : `Svc ${wf.serviceId}`;
+    }
+
+    /** Libellé du rôle principal (1ère étape). */
+    formatRole(wf: WorkflowConfig): string {
+        const labels: Record<string, string> = {
+            SUPER_ADMIN:             'Super Admin',
+            ADMIN_GTA:               'Admin GTA',
+            CHEF_SERVICE:            'Chef de service',
+            CHEF_POLE:               'Chef de pôle',
+            VALIDATEUR_RH:           'Validateur RH',
+            PLANIFICATEUR_URGENCE:   'Planif. urgence',
+            SUPERVISEUR_INTERNES:    'Superviseur'
+        };
+        const firstStep = wf.steps?.[0];
+        if (!firstStep) return '-';
+        return labels[firstStep.validatorRole] ?? firstStep.validatorRole;
+    }
+
+    /** Navigue vers la page workflow-config. */
+    goToWorkflowConfig(): void {
+        this.router.navigate(['/workflow/workflow-config']);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────────
 
     get filteredPersonnel() {
         if (!this.planningData) {
@@ -205,7 +360,11 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             const matchLeave = this.showMembersOnLeave || person.status !== 'conges';
             const matchTeam = this.selectedTeam === 'all' || person.specialty.toLowerCase() === this.selectedTeam.toLowerCase();
             const matchSearch = !searchValue || `${person.prenom} ${person.nom} ${person.role} ${person.specialty}`.toLowerCase().includes(searchValue);
-            return matchFilter && matchLeave && matchTeam && matchSearch;
+            const hasAssignment = (this.planningData?.assignments ?? []).some(a => a.personnelId === person.id);
+            const matchAssignment = this.filterAssignmentStatus === 'all'
+                || (this.filterAssignmentStatus === 'avec' && hasAssignment)
+                || (this.filterAssignmentStatus === 'sans' && !hasAssignment);
+            return matchFilter && matchLeave && matchTeam && matchSearch && matchAssignment;
         });
     }
 
@@ -248,32 +407,11 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     get visibleAssignments(): Assignment[] {
-        if (this.periodMode !== 'mois' || this.currentView === 'mensuelle') {
-            return this.allDaysPlanning;
-        }
-
-        const startOffset = this.getVisibleDayOffset();
-        const length = this.currentView === 'journaliere' ? 1 : 7;
-        const endOffset = startOffset + length - 1;
-
-        return this.allDaysPlanning
-            .filter(item => item.day >= startOffset && item.day <= endOffset)
-            .map(item => ({ ...item, day: item.day - startOffset }));
+        return this.allDaysPlanning;
     }
 
     get visibleConflicts(): Conflict[] {
-        const conflicts = this.planningData?.conflicts || [];
-        if (this.periodMode !== 'mois' || this.currentView === 'mensuelle') {
-            return conflicts;
-        }
-
-        const startOffset = this.getVisibleDayOffset();
-        const length = this.currentView === 'journaliere' ? 1 : 7;
-        const endOffset = startOffset + length - 1;
-
-        return conflicts
-            .filter(item => item.day === undefined || (item.day >= startOffset && item.day <= endOffset))
-            .map(item => item.day === undefined ? item : ({ ...item, day: item.day - startOffset }));
+        return this.planningData?.conflicts || [];
     }
 
     get currentVersionDateLabel(): string {
@@ -284,6 +422,10 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     onCellDropped(event: { dragData: DragPlanningItem; targetData: DropTargetCell }): void {
+        if (!this.canEditPlanning()) {
+            this.planningNotificationService.showWarning('Accès refusé : vous n\'avez pas les droits pour modifier ce planning.');
+            return;
+        }
         if (!this.planningData) {
             return;
         }
@@ -313,6 +455,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
         const save = () => {
             const shiftType: ShiftType = event.dragData.shiftType;
+            const isNonWorkingType = shiftType === 'repos' || shiftType === 'conges';
             const assignment: Assignment = {
                 id: candidateAssignmentId,
                 personnelId: event.targetData.personnelId,
@@ -320,8 +463,8 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
                 shiftType,
                 posteId: event.dragData.posteId,
                 posteLabel: event.dragData.posteLabel,
-                startTime: event.dragData.startTime,
-                endTime: event.dragData.endTime,
+                startTime: isNonWorkingType ? undefined : event.dragData.startTime,
+                endTime: isNonWorkingType ? undefined : event.dragData.endTime,
                 note: undefined
             };
 
@@ -366,13 +509,13 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             const source = Number.isNaN(monthDate.getTime()) ? new Date() : monthDate;
             this.periodStart = new Date(source.getFullYear(), source.getMonth(), 1);
             this.periodEnd = new Date(source.getFullYear(), source.getMonth() + 1, 0);
-            this.weekStart = new Date(this.periodStart);
+            this.weekStart = this.pickWeekStartInPeriod();
         } else {
             const start = this.customStartInput ? new Date(this.customStartInput) : new Date();
             const end = this.customEndInput ? new Date(this.customEndInput) : start;
             this.periodStart = new Date(start);
             this.periodEnd = end < start ? new Date(start) : new Date(end);
-            this.weekStart = new Date(this.periodStart);
+            this.weekStart = this.pickWeekStartInPeriod();
         }
 
         this.refreshWeekLabels();
@@ -385,6 +528,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         this.memberSearch = '';
         this.selectedPosteType = 'all';
         this.showMembersOnLeave = true;
+        this.filterAssignmentStatus = 'all';
     }
 
     onMemberSearchChanged(value: string): void {
@@ -392,15 +536,21 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     onCellClicked(event: { personnelId: string; day: number }): void {
+        if (!this.canEditPlanning()) {
+            return;
+        }
         // If a poste is selected, apply it directly to the empty cell
         if (this.selectedPosteForQuickFill) {
+            const isNonWorkingType = this.selectedPosteForQuickFill.type === 'repos' || this.selectedPosteForQuickFill.type === 'conges';
             const dragData: DragPlanningItem = {
                 source: 'list',
                 posteId: this.selectedPosteForQuickFill.id,
-                posteLabel: `${this.selectedPosteForQuickFill.nom} (${this.selectedPosteForQuickFill.heureDebut} - ${this.selectedPosteForQuickFill.heureFin})`,
+                posteLabel: isNonWorkingType
+                    ? this.selectedPosteForQuickFill.nom
+                    : `${this.selectedPosteForQuickFill.nom} (${this.selectedPosteForQuickFill.heureDebut} - ${this.selectedPosteForQuickFill.heureFin})`,
                 shiftType: this.selectedPosteForQuickFill.type,
-                startTime: this.selectedPosteForQuickFill.heureDebut,
-                endTime: this.selectedPosteForQuickFill.heureFin
+                startTime: isNonWorkingType ? undefined : this.selectedPosteForQuickFill.heureDebut,
+                endTime: isNonWorkingType ? undefined : this.selectedPosteForQuickFill.heureFin
             };
 
             this.onCellDropped({
@@ -422,6 +572,9 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     onCellContextMenu(event: { personnelId: string; day: number; event: MouseEvent }): void {
+        if (!this.canEditPlanning()) {
+            return;
+        }
         this.contextCell = { personnelId: event.personnelId, day: event.day };
         this.contextMenuX = event.event.clientX;
         this.contextMenuY = event.event.clientY;
@@ -472,10 +625,12 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         const dragData: DragPlanningItem = {
             source: 'list',
             posteId: poste.id,
-            posteLabel: `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
+            posteLabel: poste.type === 'repos' || poste.type === 'conges'
+                ? poste.nom
+                : `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
             shiftType: poste.type,
-            startTime: poste.heureDebut,
-            endTime: poste.heureFin
+            startTime: poste.type === 'repos' || poste.type === 'conges' ? undefined : poste.heureDebut,
+            endTime: poste.type === 'repos' || poste.type === 'conges' ? undefined : poste.heureFin
         };
 
         for (const key of this.selectedCellKeys) {
@@ -504,10 +659,12 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             dragData: {
                 source: 'list',
                 posteId: poste.id,
-                posteLabel: `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
+                posteLabel: poste.type === 'repos' || poste.type === 'conges'
+                    ? poste.nom
+                    : `${poste.nom} (${poste.heureDebut} - ${poste.heureFin})`,
                 shiftType: poste.type,
-                startTime: poste.heureDebut,
-                endTime: poste.heureFin
+                startTime: poste.type === 'repos' || poste.type === 'conges' ? undefined : poste.heureDebut,
+                endTime: poste.type === 'repos' || poste.type === 'conges' ? undefined : poste.heureFin
             },
             targetData: { ...this.assignmentDialogCell }
         });
@@ -575,39 +732,98 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     };
 
     validatePlanning(): void {
-        if (!this.planningData) {
+        if (!this.planningData || !this.currentService) {
             return;
         }
 
         this.loading = true;
-        this.propagateCurrentWeekAcrossSelectedPeriodIfNeeded()
-            .pipe(takeUntil(this.destroy$))
-            .subscribe({
-                next: generatedCount => {
-                    if (generatedCount > 0) {
-                        this.planningNotificationService.showInfo(`Propagation effectuée sur ${generatedCount} cellule(s).`);
-                    }
 
-                    this.planningService.validatePlanning(this.planningData!.id)
-                        .pipe(takeUntil(this.destroy$))
-                        .subscribe({
-                            next: result => {
-                                this.loading = false;
-                                if (result.valid) {
-                                    this.planningNotificationService.showSuccess('Planning validé avec succès.');
-                                } else {
-                                    this.planningNotificationService.showWarning(`Validation avec ${result.conflicts.length} conflit(s).`);
-                                }
-                            },
-                            error: () => {
-                                this.loading = false;
-                                this.planningNotificationService.showError('Impossible de valider le planning.');
-                            }
-                        });
+        // ─── Mode Semaine : validation simple d'une seule semaine ───────────────
+        if (this.periodMode === 'semaine') {
+            this.planningService.validatePlanning(this.planningData.id)
+                .pipe(takeUntil(this.destroy$))
+                .subscribe({
+                    next: result => {
+                        this.loading = false;
+                        if (result.valid) {
+                            localStorage.setItem('currentServiceId', this.currentService!.id);
+                            localStorage.setItem('dashboardWeekStart', this.periodStart.toISOString());
+                            localStorage.setItem('dashboardWeekEnd', this.periodEnd.toISOString());
+                            this.createVersion('Validation planning');
+                            this.planningNotificationService.showSuccess('Planning validé, enregistré et prêt pour affichage dashboard.');
+                            this.loadPlanning();
+                        } else {
+                            this.planningNotificationService.showWarning(`Validation avec ${result.conflicts.length} conflit(s).`);
+                        }
+                    },
+                    error: () => {
+                        this.loading = false;
+                        this.planningNotificationService.showError('Impossible de valider le planning.');
+                    }
+                });
+            return;
+        }
+
+        // ─── Mode Mois / Période personnalisée : valider TOUTES les semaines ───
+        // Collecte tous les lundis de la période
+        const sourceAssignments = this.allDaysPlanning;
+        const bounds = this.getActionPeriodBounds();
+        const firstMonday = this.getFirstMondayAtOrAfter(bounds.start);
+        const allMondays: Date[] = [];
+        const cursor = new Date(firstMonday);
+        while (cursor <= bounds.end) {
+            allMondays.push(new Date(cursor));
+            cursor.setDate(cursor.getDate() + 7);
+        }
+
+        if (allMondays.length === 0 || sourceAssignments.length === 0) {
+            this.loading = false;
+            this.planningNotificationService.showWarning('Aucune affectation à valider.');
+            return;
+        }
+
+        // Exécuter les validations semaine par semaine (séquentiel) pour éviter les deadlocks MySQL
+        from(allMondays)
+            .pipe(
+                concatMap(monday => {
+                    const sunday = this.getEffectiveWeekEnd(monday, bounds.end);
+                    const cloned = this.cloneAssignmentsForPeriodWeek(sourceAssignments, monday, sunday);
+                    return this.planningService.validateWeekRaw(
+                        this.currentService!.id,
+                        this.currentService!.name,
+                        monday,
+                        sunday,
+                        cloned
+                    ).pipe(catchError(() => of({ valid: false, conflicts: [] as Conflict[] })));
+                }),
+                toArray(),
+                takeUntil(this.destroy$)
+            )
+            .subscribe({
+                next: results => {
+                    this.loading = false;
+                    const totalConflicts = results.reduce((acc, r) => acc + (r.conflicts?.length ?? 0), 0);
+                    const allValid = results.every(r => r.valid);
+
+                    localStorage.setItem('currentServiceId', this.currentService!.id);
+                    localStorage.setItem('dashboardWeekStart', bounds.start.toISOString());
+                    localStorage.setItem('dashboardWeekEnd', bounds.end.toISOString());
+                    this.createVersion('Validation planning');
+
+                    if (allValid) {
+                        this.planningNotificationService.showSuccess(
+                            `Planning validé et enregistré pour ${allMondays.length} semaine(s) du mois.`
+                        );
+                    } else {
+                        this.planningNotificationService.showWarning(
+                            `Validation avec ${totalConflicts} conflit(s) sur ${allMondays.length} semaine(s).`
+                        );
+                    }
+                    this.loadPlanning();
                 },
                 error: () => {
                     this.loading = false;
-                    this.planningNotificationService.showError('Impossible de préparer le planning avant validation.');
+                    this.planningNotificationService.showError('Impossible de valider les plannings du mois.');
                 }
             });
     }
@@ -628,11 +844,64 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     saveDraft(): void {
-        if (!this.planningData) {
+        if (!this.planningData || !this.currentService) {
             return;
         }
 
-        this.createVersion('Brouillon sauvegardé');
+        // ─── Mode Semaine : sauvegarde simple ────────────────────────────────────
+        if (this.periodMode === 'semaine') {
+            this.createVersion('Brouillon sauvegardé');
+            return;
+        }
+
+        // ─── Mode Mois / Période : enregistrer TOUTES les semaines ───────────────
+        const sourceAssignments = this.allDaysPlanning;
+        if (sourceAssignments.length === 0) {
+            this.planningNotificationService.showWarning('Aucune affectation à sauvegarder.');
+            return;
+        }
+
+        // Collecter tous les lundis de la période (premier lundi jusqu'à periodEnd)
+        const bounds = this.getActionPeriodBounds();
+        const firstMonday = this.getFirstMondayAtOrAfter(bounds.start);
+        const allMondays: Date[] = [];
+        const cursor = new Date(firstMonday);
+        while (cursor <= bounds.end) {
+            allMondays.push(new Date(cursor));
+            cursor.setDate(cursor.getDate() + 7);
+        }
+
+        this.loading = true;
+        // Enregistrer semaine par semaine (séquentiel) pour éviter les deadlocks MySQL
+        from(allMondays)
+            .pipe(
+                concatMap(monday => {
+                    const sunday = this.getEffectiveWeekEnd(monday, bounds.end);
+                    const cloned = this.cloneAssignmentsForPeriodWeek(sourceAssignments, monday, sunday);
+                    return this.planningService.replaceAssignmentsRaw(
+                        this.currentService!.id,
+                        this.currentService!.name,
+                        monday,
+                        sunday,
+                        cloned
+                    ).pipe(catchError(() => of(void 0 as void)));
+                }),
+                toArray(),
+                takeUntil(this.destroy$)
+            )
+            .subscribe({
+                next: () => {
+                    this.loading = false;
+                    this.planningNotificationService.showInfo(
+                        `Planning brouillon enregistré pour ${allMondays.length} semaine(s).`
+                    );
+                    this.createVersion('Brouillon sauvegardé');
+                },
+                error: () => {
+                    this.loading = false;
+                    this.createVersion('Brouillon sauvegardé');
+                }
+            });
     }
 
     submitForValidation(): void {
@@ -652,13 +921,27 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             return;
         }
 
-        // Vérifier si le planning peut être soumis (logique existante)
-        const submissionCheck = this.planningService.canSubmitPlanning(this.planningData.id);
-        if (!submissionCheck.canSubmit) {
+        // Vérifier si le planning peut être soumis
+        // Si le statut vient du backend MySQL (workflowStatus), on lui fait confiance :
+        // BROUILLON et REJETE sont autorisés à (re-)soumettre.
+        const backendStatus = this.planningData.workflowStatus;
+        const blockedByBackend = backendStatus &&
+            ['EN_ATTENTE_VALIDATION', 'EN_ATTENTE_VALIDATION_RH', 'VALIDE'].includes(backendStatus);
+        if (blockedByBackend) {
             this.planningNotificationService.showError(
-                submissionCheck.reason || 'Impossible de soumettre le planning'
+                `Ce planning ne peut pas être soumis (statut : ${backendStatus}).`
             );
             return;
+        }
+        // Vérification locale supplémentaire uniquement si pas de statut backend connu
+        if (!backendStatus) {
+            const submissionCheck = this.planningService.canSubmitPlanning(this.planningData.id);
+            if (!submissionCheck.canSubmit) {
+                this.planningNotificationService.showError(
+                    submissionCheck.reason || 'Impossible de soumettre le planning'
+                );
+                return;
+            }
         }
 
         // Récupérer les informations utilisateur
@@ -670,6 +953,92 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
         const createdBy = userContext.nomComplet || 'Utilisateur';
         const createdById = userContext.id?.toString() || 'USER_001';
+
+        if (this.periodMode !== 'semaine') {
+            const bounds = this.getActionPeriodBounds();
+            const sourceAssignments = this.allDaysPlanning;
+            const firstMonday = this.getFirstMondayAtOrAfter(bounds.start);
+            const allMondays: Date[] = [];
+            const cursor = new Date(firstMonday);
+            while (cursor <= bounds.end) {
+                allMondays.push(new Date(cursor));
+                cursor.setDate(cursor.getDate() + 7);
+            }
+
+            if (allMondays.length === 0) {
+                this.planningNotificationService.showError('Aucune semaine à soumettre dans la période sélectionnée.');
+                return;
+            }
+
+            const operationContext = this.periodMode === 'mois'
+                ? `Opération mensuelle : période du ${bounds.start.toLocaleDateString('fr-FR')} au ${bounds.end.toLocaleDateString('fr-FR')}.`
+                : `Opération sur période : du ${bounds.start.toLocaleDateString('fr-FR')} au ${bounds.end.toLocaleDateString('fr-FR')}.`;
+
+            this.loading = true;
+            from(allMondays)
+                .pipe(
+                    concatMap(monday => {
+                        const sunday = this.getEffectiveWeekEnd(monday, bounds.end);
+                        const cloned = this.cloneAssignmentsForPeriodWeek(sourceAssignments, monday, sunday);
+
+                        return this.planningService.submitPlanningToWorkflowRaw(
+                            this.currentService!.id,
+                            this.currentService!.name,
+                            monday,
+                            sunday,
+                            createdBy,
+                            createdById,
+                            cloned,
+                            operationContext
+                        ).pipe(
+                            concatMap(response => {
+                                if (!response?.success) {
+                                    return of({ success: false, message: response?.message || 'Erreur lors de la soumission.' });
+                                }
+
+                                const weekId = response.weekId ? parseInt(response.weekId, 10) : 0;
+                                if (weekId > 0) {
+                                    return this.workflowConfigService.soumettrePlanning(weekId, operationContext).pipe(
+                                        map(() => ({ success: true, weekId })) ,
+                                        catchError(err => of({ success: false, message: err?.error?.message || 'Circuit de validation inaccessible.' }))
+                                    );
+                                }
+
+                                return of({ success: true, weekId: 0 });
+                            }),
+                            catchError(err => of({ success: false, message: err?.error?.message || err?.message || 'Erreur lors de la soumission.' }))
+                        );
+                    }),
+                    toArray(),
+                    takeUntil(this.destroy$)
+                )
+                .subscribe({
+                    next: results => {
+                        this.loading = false;
+                        const failures = results.filter(r => !r.success);
+                        if (failures.length > 0) {
+                            const firstFailureMessage = 'message' in failures[0] ? failures[0].message : '';
+                            this.planningNotificationService.showWarning(
+                                `${allMondays.length - failures.length}/${allMondays.length} semaine(s) soumise(s). ${firstFailureMessage || ''}`.trim()
+                            );
+                            return;
+                        }
+
+                        this.planningNotificationService.showSuccess(
+                            `Plannings soumis pour ${allMondays.length} semaine(s). Les validateurs et utilisateurs concernés ont été informés.`
+                        );
+                        this.createVersion('Soumission pour validation');
+                        setTimeout(() => {
+                            this.router.navigate(['/workflow/mes-soumissions']);
+                        }, 1500);
+                    },
+                    error: () => {
+                        this.loading = false;
+                        this.planningNotificationService.showError('Impossible de soumettre les plannings de la période.');
+                    }
+                });
+            return;
+        }
 
         // Propager les affectations si nécessaire
         this.loading = true;
@@ -690,24 +1059,48 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
                     .pipe(takeUntil(this.destroy$))
                     .subscribe({
                         next: response => {
-                            this.loading = false;
-                            
-                            if (response.success) {
-                                this.planningNotificationService.showSuccess(
-                                    'Planning soumis avec succès ! Les validateurs RH ont été notifiés.'
-                                );
-                                
-                                // Créer une version
-                                this.createVersion('Soumission pour validation');
-                                
-                                // Rediriger vers la page des soumissions
-                                setTimeout(() => {
-                                    this.router.navigate(['/workflow/mes-soumissions']);
-                                }, 1500);
-                            } else {
+                            if (!response.success) {
+                                this.loading = false;
                                 this.planningNotificationService.showError(
                                     response.message || 'Erreur lors de la soumission'
                                 );
+                                return;
+                            }
+
+                            // Déclencher le circuit de validation MySQL via l'endpoint dédié
+                            const weekId = response.weekId ? parseInt(response.weekId, 10) : 0;
+                            if (weekId > 0) {
+                                this.workflowConfigService.soumettrePlanning(weekId)
+                                    .pipe(takeUntil(this.destroy$))
+                                    .subscribe({
+                                        next: () => {
+                                            this.loading = false;
+                                            this.planningNotificationService.showSuccess(
+                                                'Planning soumis avec succès ! Les validateurs ont été notifiés.'
+                                            );
+                                            this.createVersion('Soumission pour validation');
+                                            setTimeout(() => {
+                                                this.router.navigate(['/workflow/mes-soumissions']);
+                                            }, 1500);
+                                        },
+                                        error: (wfErr) => {
+                                            this.loading = false;
+                                            const msg = wfErr?.error?.message
+                                                || 'Planning soumis, mais le circuit de validation est inaccessible.';
+                                            this.planningNotificationService.showWarning(msg);
+                                            this.createVersion('Soumission pour validation');
+                                            setTimeout(() => {
+                                                this.router.navigate(['/workflow/mes-soumissions']);
+                                            }, 2000);
+                                        }
+                                    });
+                            } else {
+                                this.loading = false;
+                                this.planningNotificationService.showSuccess('Planning soumis avec succès !');
+                                this.createVersion('Soumission pour validation');
+                                setTimeout(() => {
+                                    this.router.navigate(['/workflow/mes-soumissions']);
+                                }, 1500);
                             }
                         },
                         error: (err) => {
@@ -740,21 +1133,23 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     previousWeek(): void {
-        if (this.periodMode === 'mois') {
-            if (this.currentView === 'mensuelle') {
+        if (this.periodMode === 'mois' || this.periodMode === 'personnalisee') {
+            if (this.periodMode === 'mois' && this.currentView === 'mensuelle') {
                 this.periodStart = new Date(this.periodStart.getFullYear(), this.periodStart.getMonth() - 1, 1);
                 this.periodEnd = new Date(this.periodStart.getFullYear(), this.periodStart.getMonth() + 1, 0);
-                this.weekStart = new Date(this.periodStart);
+                this.weekStart = this.pickWeekStartInPeriod();
                 this.refreshWeekLabels();
                 this.loadPlanning();
                 return;
             }
 
-            const delta = this.currentView === 'journaliere' ? 1 : 7;
-            const candidate = new Date(this.weekStart);
-            candidate.setDate(candidate.getDate() - delta);
-            this.weekStart = candidate < this.periodStart ? new Date(this.periodStart) : candidate;
+            // Navigation semaine par semaine à l'intérieur de la période
+            const firstMonday = this.getFirstMondayInPeriod();
+            const prev = new Date(this.weekStart);
+            prev.setDate(prev.getDate() - 7);
+            this.weekStart = prev < firstMonday ? firstMonday : prev;
             this.refreshWeekLabels();
+            this.loadPlanning();
             return;
         }
 
@@ -769,27 +1164,24 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     nextWeek(): void {
-        if (this.periodMode === 'mois') {
-            if (this.currentView === 'mensuelle') {
+        if (this.periodMode === 'mois' || this.periodMode === 'personnalisee') {
+            if (this.periodMode === 'mois' && this.currentView === 'mensuelle') {
                 this.periodStart = new Date(this.periodStart.getFullYear(), this.periodStart.getMonth() + 1, 1);
                 this.periodEnd = new Date(this.periodStart.getFullYear(), this.periodStart.getMonth() + 1, 0);
-                this.weekStart = new Date(this.periodStart);
+                this.weekStart = this.pickWeekStartInPeriod();
                 this.refreshWeekLabels();
                 this.loadPlanning();
                 return;
             }
 
-            const delta = this.currentView === 'journaliere' ? 1 : 7;
-            const candidate = new Date(this.weekStart);
-            candidate.setDate(candidate.getDate() + delta);
-            const maxStart = new Date(this.periodEnd);
-            const visibleLength = this.currentView === 'journaliere' ? 1 : 7;
-            maxStart.setDate(maxStart.getDate() - (visibleLength - 1));
-            this.weekStart = candidate > maxStart ? maxStart : candidate;
-            if (this.weekStart < this.periodStart) {
-                this.weekStart = new Date(this.periodStart);
+            // Navigation semaine par semaine à l'intérieur de la période
+            const next = new Date(this.weekStart);
+            next.setDate(next.getDate() + 7);
+            if (next <= this.periodEnd) {
+                this.weekStart = next;
             }
             this.refreshWeekLabels();
+            this.loadPlanning();
             return;
         }
 
@@ -839,7 +1231,14 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     onPeriodModeChanged(mode: 'semaine' | 'mois' | 'personnalisee'): void {
+        if (this.periodMode === mode) {
+            return;
+        }
+
         this.periodMode = mode;
+        // Appliquer immédiatement la période sélectionnée pour éviter une validation
+        // avec des bornes obsolètes (ex: rester sur une seule semaine).
+        this.applyPeriod();
     }
 
     onServiceChanged(serviceId: string): void {
@@ -847,7 +1246,34 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             return;
         }
 
+        // Toujours naviguer vers la semaine courante (lundi-dimanche de cette semaine)
+        const today = new Date();
+        const dayOfWeek = today.getDay();
+        const mondayDiff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        const newWeekStart = new Date(today);
+        newWeekStart.setDate(today.getDate() + mondayDiff);
+        newWeekStart.setHours(0, 0, 0, 0);
+        const newWeekEnd = this.toSunday(newWeekStart);
+
+        const y = newWeekStart.getFullYear();
+        const m = String(newWeekStart.getMonth() + 1).padStart(2, '0');
+        const d = String(newWeekStart.getDate()).padStart(2, '0');
+        const weekStartStr = `${y}-${m}-${d}`;
+
+        this.weekStart = newWeekStart;
+        this.weekEnd = newWeekEnd;
+        this.periodStart = new Date(newWeekStart);
+        this.periodEnd = new Date(newWeekEnd);
+        this.periodStartInput = weekStartStr;
+        this.refreshWeekLabels();
+        console.log('📅 Navigation vers semaine courante:', weekStartStr);
+
+        // Déclencher le changement de service (loadPlanning utilisera la semaine courante)
         this.currentServiceService.setCurrentService(serviceId);
+        const numericServiceId = Number(serviceId);
+        if (Number.isFinite(numericServiceId) && numericServiceId > 0) {
+            this.serviceSelectionService.setCurrentService(numericServiceId);
+        }
     }
 
     dismissToast(id: string): void {
@@ -924,7 +1350,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         const daysCount = this.getPeriodLength();
         let periodEnd = new Date(this.weekStart);
         periodEnd.setDate(periodEnd.getDate() + daysCount - 1);
-        if (this.periodMode === 'mois' && periodEnd > this.periodEnd) {
+        if ((this.periodMode === 'mois' || this.periodMode === 'personnalisee') && periodEnd > this.periodEnd) {
             periodEnd = new Date(this.periodEnd);
         }
         this.weekEnd = periodEnd;
@@ -954,7 +1380,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
     }
 
     private propagateCurrentWeekAcrossSelectedPeriodIfNeeded(): Observable<number> {
-        if (!this.planningData) {
+        if (!this.planningData || !this.currentService) {
             return of(0);
         }
 
@@ -962,55 +1388,47 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             return of(0);
         }
 
-        const periodLength = this.getTotalPeriodLength();
-        if (periodLength <= 7) {
+        const sourceAssignments = this.allDaysPlanning;
+        if (sourceAssignments.length === 0) {
             return of(0);
         }
 
-        const existingByCell = new Set(
-            this.allDaysPlanning.map(item => this.toCellKey(item.personnelId, item.day))
+        // Trouver toutes les semaines (lundis) dans la période
+        const bounds = this.getActionPeriodBounds();
+        const targetWeeks: Date[] = [];
+        const firstMonday = this.getFirstMondayAtOrAfter(bounds.start);
+        const d = new Date(firstMonday);
+        while (d <= bounds.end) {
+            targetWeeks.push(new Date(d));
+            d.setDate(d.getDate() + 7);
+        }
+
+        if (targetWeeks.length === 0) {
+            return of(0);
+        }
+
+        // Sauvegarder les affectations de la semaine source sur chaque semaine cible
+        // en séquentiel pour éviter les deadlocks MySQL.
+        return from(targetWeeks).pipe(
+            concatMap(targetWeek => {
+                const targetEnd = this.getEffectiveWeekEnd(targetWeek, bounds.end);
+                const cloned = this.cloneAssignmentsForPeriodWeek(sourceAssignments, targetWeek, targetEnd, true);
+
+                return this.planningService.replaceAssignmentsRaw(
+                    this.currentService!.id,
+                    this.currentService!.name,
+                    targetWeek,
+                    targetEnd,
+                    cloned
+                ).pipe(
+                    map(() => cloned.length),
+                    catchError(() => of(0))
+                );
+            }),
+            toArray(),
+            map(counts => counts.reduce((sum, current) => sum + current, 0)),
+            catchError(() => of(0))
         );
-
-        const firstWeekAssignments = this.allDaysPlanning
-            .filter(item => item.day >= 0 && item.day < 7)
-            .map(item => ({ ...item }));
-
-        if (firstWeekAssignments.length === 0) {
-            return of(0);
-        }
-
-        const generated: Assignment[] = [];
-
-        for (const source of firstWeekAssignments) {
-            for (let targetDay = source.day + 7; targetDay < periodLength; targetDay += 7) {
-                const targetKey = this.toCellKey(source.personnelId, targetDay);
-                if (existingByCell.has(targetKey)) {
-                    continue;
-                }
-
-                const clone: Assignment = {
-                    ...source,
-                    id: `${source.id || `${source.personnelId}-${source.day}`}-d${targetDay}`,
-                    day: targetDay,
-                    createdAt: source.createdAt,
-                    updatedAt: new Date()
-                };
-
-                generated.push(clone);
-                existingByCell.add(targetKey);
-            }
-        }
-
-        if (generated.length === 0) {
-            return of(0);
-        }
-
-        const merged = [...this.allDaysPlanning, ...generated];
-        return this.planningService.replaceAssignments(
-            this.planningData.id,
-            merged,
-            `Propagation automatique sur ${periodLength} jours`
-        ).pipe(map(() => generated.length));
     }
 
     private loadPersonnelFromService(): void {
@@ -1029,20 +1447,35 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: (users) => {
                     const mapped = this.mapStaffToPersonnel(users || []);
-                    let personnelToUse = mapped;
-                    // Filtrage strict côté frontend pour chef de pôle (cast temporaire en any)
-                    if (filter.filterType === 'pole' && filter.poleId) {
+                    let personnelToUse: Personnel[];
+
+                    if (filter.filterType === 'service' && filter.serviceId) {
+                        // Chef de service : uniquement SON propre service (userContext.serviceId)
+                        // Pas le service sélectionné dans le dropdown
+                        const ownServiceId = filter.serviceId;
                         personnelToUse = (mapped as any[]).filter(user => {
-                            if (user.poleId === filter.poleId) return true;
-                            if (user.servicePoleId === filter.poleId) return true;
-                            if (Array.isArray(user.affectations)) {
-                                return user.affectations.some((aff: any) => aff.poleId === filter.poleId || aff.servicePoleId === filter.poleId);
-                            }
-                            return false;
-                        });
-                    } else if (filter.filterType === 'service') {
+                            const uid = Number(
+                                user.serviceId
+                                ?? user.service_id
+                                ?? user.service?.id
+                                ?? null
+                            );
+                            return Number.isFinite(uid) && uid === ownServiceId;
+                        }) as Personnel[];
+                        console.log(`🔒 Chef de service: filtrage par serviceId=${ownServiceId} → ${personnelToUse.length} personnel(s)`);
+
+                    } else if (filter.filterType === 'pole' && filter.poleId) {
+                        // Chef de pôle : filtrer par le SERVICE sélectionné dans le dropdown
+                        // (les services disponibles sont déjà restreints à son pôle)
                         personnelToUse = this.filterPersonnelByService(mapped, this.currentService!);
+                        console.log(`🔒 Chef de pôle: filtrage par service sélectionné "${this.currentService!.name}" → ${personnelToUse.length} personnel(s)`);
+
+                    } else {
+                        // Super-admin, admin-gta, validateur-rh : filtrer par service sélectionné dans le dropdown
+                        personnelToUse = this.filterPersonnelByService(mapped, this.currentService!);
+                        console.log(`🌐 Filtre global: service="${this.currentService!.name}" → ${personnelToUse.length} personnel(s)`);
                     }
+
                     this.planningService.replacePersonnel(
                         this.planningData!.id,
                         personnelToUse,
@@ -1206,14 +1639,19 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
     private mapStaffToPersonnel(users: any[]): Personnel[] {
         return users.map((user, index) => {
+            const userId = user.id ?? `staff-${index + 1}`;
+            const cachedPhoto = typeof localStorage !== 'undefined'
+                ? localStorage.getItem(`staff_photo_${userId}`) ?? undefined
+                : undefined;
             const personnel: any = {
-                id: String(user.id ?? `staff-${index + 1}`),
+                id: String(userId),
                 nom: String(user.nom ?? user.lastName ?? 'Utilisateur'),
                 prenom: String(user.prenom ?? user.firstName ?? 'Sans prénom'),
                 role: String(user.role ?? user.poste ?? 'Personnel'),
                 specialty: String(user.specialite ?? user.specialty ?? 'Général'),
                 category: this.resolveCategory(user),
-                status: this.resolveStatus(user)
+                status: this.resolveStatus(user),
+                avatar: (user.photo as string | null | undefined) || cachedPhoto
             };
             // Ajout des propriétés nécessaires pour le filtrage strict
             if (user.poleId !== undefined) personnel.poleId = user.poleId;
@@ -1233,7 +1671,7 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
 
         const numericServiceId = Number(service.id);
         if (Number.isFinite(numericServiceId) && numericServiceId > 0) {
-            return personnel;
+            return this.filterUsersByServiceId(personnel as any[], numericServiceId) as Personnel[];
         }
 
         const normalizedService = service.name.toLowerCase();
@@ -1279,6 +1717,9 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         if (value.includes('astreinte')) {
             return 'astreinte';
         }
+            if (value.includes('repos') || value.includes('repo')) {
+                return 'repos';
+            }
         if (value.includes('conge')) {
             return 'conges';
         }
@@ -1338,10 +1779,19 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             }
 
             if (this.currentView === 'hebdomadaire') {
-                return 7;
+                const diff = Math.floor((this.periodEnd.getTime() - this.weekStart.getTime()) / 86400000) + 1;
+                return Math.min(7, Math.max(diff, 1));
             }
 
             return this.getTotalPeriodLength();
+        }
+
+        if (this.periodMode === 'personnalisee' && this.currentView === 'hebdomadaire') {
+            const start = this.customStartInput ? new Date(this.customStartInput) : this.periodStart;
+            const end = this.customEndInput ? new Date(this.customEndInput) : this.periodEnd;
+            const effectiveEnd = end < start ? start : end;
+            const diff = Math.floor((effectiveEnd.getTime() - this.weekStart.getTime()) / 86400000) + 1;
+            return Math.min(7, Math.max(diff, 1));
         }
 
         if (this.currentView === 'journaliere') {
@@ -1368,13 +1818,96 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
         return Math.min(Math.max(diff, 1), 62);
     }
 
-    private getVisibleDayOffset(): number {
-        if (this.periodMode !== 'mois' || this.currentView === 'mensuelle') {
-            return 0;
+    /** Retourne le premier lundi à l'intérieur de la période (>= periodStart). */
+    private getFirstMondayInPeriod(): Date {
+        const d = new Date(this.periodStart);
+        const dow = d.getDay();
+        if (dow !== 1) {
+            d.setDate(d.getDate() + (dow === 0 ? 1 : 8 - dow));
+        }
+        return d;
+    }
+
+    /** Retourne le premier lundi >= start, indépendamment de l'état courant periodStart. */
+    private getFirstMondayAtOrAfter(start: Date): Date {
+        const d = new Date(start);
+        const dow = d.getDay();
+        if (dow !== 1) {
+            d.setDate(d.getDate() + (dow === 0 ? 1 : 8 - dow));
+        }
+        d.setHours(0, 0, 0, 0);
+        return d;
+    }
+
+    private getEffectiveWeekEnd(weekStart: Date, periodEnd?: Date): Date {
+        const weekEnd = this.toSunday(weekStart);
+        if (!periodEnd || weekEnd <= periodEnd) {
+            return weekEnd;
         }
 
-        const offset = Math.floor((this.weekStart.getTime() - this.periodStart.getTime()) / 86400000);
-        return Math.max(offset, 0);
+        return new Date(periodEnd);
+    }
+
+    private cloneAssignmentsForPeriodWeek(
+        sourceAssignments: Assignment[],
+        weekStart: Date,
+        weekEnd: Date,
+        includeUpdatedAt = false
+    ): Assignment[] {
+        const weekLabel = this.toInputDate(weekStart);
+        const maxDayIndex = Math.max(0, Math.floor((weekEnd.getTime() - weekStart.getTime()) / 86400000));
+
+        return sourceAssignments
+            .filter(assignment => assignment.day >= 0 && assignment.day <= maxDayIndex)
+            .map(assignment => ({
+                ...assignment,
+                id: `${assignment.personnelId}-${assignment.day}-${weekLabel}`,
+                ...(includeUpdatedAt ? { updatedAt: new Date() } : {})
+            }));
+    }
+
+    /** Calcule les bornes effectives (début/fin) à partir des champs de saisie,
+     *  afin de garantir la propagation correcte en mode mois/période même sans clic sur Charger. */
+    private getActionPeriodBounds(): { start: Date; end: Date } {
+        if (this.periodMode === 'mois') {
+            const monthDate = this.monthInput ? new Date(this.monthInput) : new Date();
+            const source = Number.isNaN(monthDate.getTime()) ? new Date() : monthDate;
+            const start = new Date(source.getFullYear(), source.getMonth(), 1);
+            const end = new Date(source.getFullYear(), source.getMonth() + 1, 0);
+            this.periodStart = start;
+            this.periodEnd = end;
+            return { start, end };
+        }
+
+        if (this.periodMode === 'personnalisee') {
+            const rawStart = this.customStartInput ? new Date(this.customStartInput) : this.periodStart;
+            const rawEnd = this.customEndInput ? new Date(this.customEndInput) : this.periodEnd;
+            const start = Number.isNaN(rawStart.getTime()) ? new Date(this.periodStart) : rawStart;
+            const endCandidate = Number.isNaN(rawEnd.getTime()) ? new Date(this.periodEnd) : rawEnd;
+            const end = endCandidate < start ? new Date(start) : endCandidate;
+            this.periodStart = start;
+            this.periodEnd = end;
+            return { start, end };
+        }
+
+        const start = new Date(this.periodStart);
+        const end = new Date(this.periodEnd);
+        return { start, end };
+    }
+
+    /** Choisit le weekStart approprié lors d'une entrée dans un mode mois/période.
+     *  Préfère le lundi de la semaine courante s'il est dans la période, sinon le premier lundi. */
+    private pickWeekStartInPeriod(): Date {
+        const todayMonday = this.toMonday(new Date());
+        const firstMonday = this.getFirstMondayInPeriod();
+        if (todayMonday >= firstMonday && todayMonday <= this.periodEnd) {
+            return todayMonday;
+        }
+        return firstMonday;
+    }
+
+    private getVisibleDayOffset(): number {
+        return 0;
     }
 
     private toAbsoluteDay(localDay: number): number {
@@ -1408,12 +1941,16 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this.destroy$))
             .subscribe({
                 next: entry => {
+                    const safeCreatedAt = entry.createdAt instanceof Date && !Number.isNaN(entry.createdAt.getTime())
+                        ? entry.createdAt
+                        : new Date();
+
                     this.versionHistory = [entry, ...this.versionHistory.filter(item => item.id !== entry.id)];
                     this.currentVersion = entry.versionLabel;
-                    this.lastSavedAt = entry.createdAt;
+                    this.lastSavedAt = safeCreatedAt;
                     this.planningData!.history.unshift({
                         id: entry.id,
-                        at: entry.createdAt,
+                        at: safeCreatedAt,
                         author: entry.author,
                         action,
                         details: `${entry.versionLabel} (${entry.assignmentsCount} affectations)`
@@ -1429,6 +1966,19 @@ export class PlanningPageComponent implements OnInit, OnDestroy {
                     this.planningNotificationService.showError('Impossible de sauvegarder la version côté API.');
                 }
             });
+    }
+
+    private syncDashboardServiceSelection(service: MedicalService | null): void {
+        if (!service) {
+            return;
+        }
+
+        const numericServiceId = Number(service.id);
+        if (!Number.isFinite(numericServiceId) || numericServiceId <= 0) {
+            return;
+        }
+
+        this.serviceSelectionService.setCurrentService(numericServiceId);
     }
 
     private loadVersionHistory(showToast = false): void {

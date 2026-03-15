@@ -1,143 +1,220 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { BehaviorSubject, Observable, interval } from 'rxjs';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { BehaviorSubject, Observable, Subscription, timer } from 'rxjs';
 import { switchMap, catchError, tap, map } from 'rxjs/operators';
 import { environment } from 'src/environments/environment';
 
 export interface WorkflowNotification {
     id: string;
     userId: string;
-    type: 'WORKFLOW_SUBMITTED' | 'WORKFLOW_APPROVED' | 'WORKFLOW_REJECTED' | 'WORKFLOW_REMINDER' | 'VERSION_CREATED' | 'WORKFLOW_MODIFICATION_REQUESTED';
+    // Types EF Core (anciens) + types MySQL (nouveaux)
+    type: 'WORKFLOW_SUBMITTED' | 'WORKFLOW_APPROVED' | 'WORKFLOW_REJECTED' | 'WORKFLOW_REMINDER'
+        | 'VERSION_CREATED' | 'WORKFLOW_MODIFICATION_REQUESTED'
+        | 'WORKFLOW_SOUMIS' | 'WORKFLOW_VALIDE' | 'WORKFLOW_REJETE' | 'WORKFLOW_REVISION';
     planningId: string;
     message: string;
+    titre?: string;
     actionUrl?: string;
     isRead: boolean;
     createdAt: string;
     readAt?: string;
 }
 
+/** Réponse brute depuis l'API MySQL (/api/notifications) */
+interface MySqlNotificationRaw {
+    id: number;
+    userId: number;
+    type: string;
+    titre: string;
+    message: string;
+    planningId?: number;
+    planningWeekId?: number;
+    lu: boolean;
+    dateCreation: string;
+    dateLecture?: string;
+    lien?: string;
+    emetteurId?: number;
+}
+
 @Injectable({
     providedIn: 'root'
 })
 export class NotificationHubService {
-    private readonly apiUrl = `${environment.apiBaseUrl}/api/workflow/notifications`;
+    /** URL MySQL (nouvelle API, utilise header X-User-Id) */
+    private readonly mysqlApiUrl = `${environment.apiBaseUrl}/api/notifications`;
     private readonly notificationsSubject = new BehaviorSubject<WorkflowNotification[]>([]);
     private readonly unreadCountSubject = new BehaviorSubject<number>(0);
+    private pollingSub: Subscription | null = null;
     
     readonly notifications$ = this.notificationsSubject.asObservable();
     readonly unreadCount$ = this.unreadCountSubject.asObservable();
 
     constructor(private readonly http: HttpClient) {}
 
+    /** Construit les headers X-User-Id pour l'API MySQL */
+    private authHeaders(userId: string): HttpHeaders {
+        return new HttpHeaders({ 'X-User-Id': userId });
+    }
+
     /**
-     * Démarre le polling des notifications pour un utilisateur
+     * Démarre le polling des notifications (API MySQL /api/notifications)
+     * Charge immédiatement (délai=0) puis toutes les intervalMs ms.
      */
     startPolling(userId: string, intervalMs: number = 30000): void {
-        console.log(`🔔 [NotificationHub] Démarrage du polling pour userId=${userId}, intervalle=${intervalMs}ms`);
-        // Charger immédiatement
-        this.loadNotifications(userId);
-
-        // Puis charger à intervalle régulier
-        interval(intervalMs)
+        // Éviter les doublons si déjà actif
+        if (this.pollingSub && !this.pollingSub.closed) {
+            this.pollingSub.unsubscribe();
+        }
+        console.log(`🔔 [NotificationHub] Polling démarré userId=${userId}`);
+        this.pollingSub = timer(0, intervalMs)
             .pipe(switchMap(() => this.loadNotifications(userId)))
             .subscribe();
     }
 
     /**
-     * Charge les notifications d'un utilisateur
+     * Charge les notifications depuis l'API MySQL.
+     * Répond à GET /api/notifications (header X-User-Id)
      */
     private loadNotifications(userId: string): Observable<WorkflowNotification[]> {
-        const url = `${this.apiUrl}?userId=${userId}`;
-        console.log(`🔔 [NotificationHub] GET ${url}`);
         return this.http
-            .get<any>(url)
+            .get<MySqlNotificationRaw[]>(this.mysqlApiUrl, { headers: this.authHeaders(userId) })
             .pipe(
-                tap(response => {
-                    console.log(`🔔 [NotificationHub] Réponse brute:`, response);
-                }),
-                map(response => {
-                    // L'API peut retourner soit un tableau direct, soit un objet avec { value: [...] }
-                    const notifications: WorkflowNotification[] = Array.isArray(response) ? response : (response.value || []);
-                    return notifications;
-                }),
+                map(raw => (Array.isArray(raw) ? raw : []).map(n => this.mapMySql(n))),
                 tap(notifications => {
-                    console.log(`🔔 [NotificationHub] ${notifications.length} notifications reçues:`, notifications);
                     this.notificationsSubject.next(notifications);
                     const unreadCount = notifications.filter(n => !n.isRead).length;
                     this.unreadCountSubject.next(unreadCount);
-                    console.log(`🔔 [NotificationHub] ${unreadCount} notifications non lues`);
+                    console.log(`🔔 [NotificationHub] ${notifications.length} notifs, ${unreadCount} non lues`);
                 }),
                 catchError(error => {
-                    console.error('[NotificationHub] Erreur chargement notifications:', error);
+                    console.error('[NotificationHub] Erreur chargement:', error);
                     return [];
                 })
             );
     }
 
-    /**
-     * Recharge les notifications manuellement
-     */
+    /** Recharge manuellement */
     refresh(userId: string): void {
         this.loadNotifications(userId).subscribe();
     }
 
     /**
-     * Marque une notification comme lue
+     * Marque une notification comme lue.
+     * POST /api/notifications/{id}/lire  (header X-User-Id)
      */
     markAsRead(notificationId: string, userId: string): Observable<any> {
         return this.http
-            .post(`${this.apiUrl}/${notificationId}/read?userId=${userId}`, {})
+            .post(`${this.mysqlApiUrl}/${notificationId}/lire`, {}, { headers: this.authHeaders(userId) })
             .pipe(
                 tap(() => {
-                    // Mettre à jour localement
-                    const current = this.notificationsSubject.value;
-                    const updated = current.map(n =>
+                    const updated = this.notificationsSubject.value.map(n =>
                         n.id === notificationId ? { ...n, isRead: true, readAt: new Date().toISOString() } : n
                     );
                     this.notificationsSubject.next(updated);
-                    const unreadCount = updated.filter(n => !n.isRead).length;
-                    this.unreadCountSubject.next(unreadCount);
+                    this.unreadCountSubject.next(updated.filter(n => !n.isRead).length);
                 }),
                 catchError(error => {
-                    console.error('[NotificationHub] Erreur marquage comme lue:', error);
+                    console.error('[NotificationHub] Erreur markAsRead:', error);
                     throw error;
                 })
             );
     }
 
     /**
-     * Marque toutes les notifications comme lues
+     * Marque toutes les notifications comme lues.
+     * POST /api/notifications/lire-tout  (header X-User-Id)
      */
     markAllAsRead(userId: string): Observable<any> {
         return this.http
-            .post(`${this.apiUrl}/read-all?userId=${userId}`, {})
+            .post(`${this.mysqlApiUrl}/lire-tout`, {}, { headers: this.authHeaders(userId) })
             .pipe(
                 tap(() => {
-                    // Mettre à jour localement
-                    const current = this.notificationsSubject.value;
-                    const updated = current.map(n => ({ ...n, isRead: true, readAt: new Date().toISOString() }));
+                    const updated = this.notificationsSubject.value.map(n =>
+                        ({ ...n, isRead: true, readAt: new Date().toISOString() })
+                    );
                     this.notificationsSubject.next(updated);
                     this.unreadCountSubject.next(0);
                 }),
                 catchError(error => {
-                    console.error('[NotificationHub] Erreur marquage toutes comme lues:', error);
+                    console.error('[NotificationHub] Erreur markAllAsRead:', error);
                     throw error;
                 })
             );
     }
 
     /**
-     * Récupère le nombre de notifications non lues
+     * Compte les notifications non lues.
+     * GET /api/notifications/count  (header X-User-Id)
      */
     getUnreadCount(userId: string): Observable<{ count: number }> {
         return this.http
-            .get<{ count: number }>(`${this.apiUrl}/unread-count?userId=${userId}`)
+            .get<{ count: number }>(`${this.mysqlApiUrl}/count`, { headers: this.authHeaders(userId) })
             .pipe(
-                tap(response => this.unreadCountSubject.next(response.count)),
-                catchError(error => {
-                    console.error('[NotificationHub] Erreur comptage non lues:', error);
-                    return [{ count: 0 }];
-                })
+                tap(r => this.unreadCountSubject.next(r.count)),
+                catchError(() => [{ count: 0 }])
             );
     }
+
+    /**
+     * Convertit un enregistrement MySQL brut en WorkflowNotification.
+     * Champs MySQL : id, userId, type, titre, message, planningWeekId, lu, dateCreation, lien, emetteurId
+     */
+    private mapMySql(raw: MySqlNotificationRaw): WorkflowNotification {
+        // Normaliser le type MySQL vers le type frontend
+        const type = this.normalizeType(raw.type);
+        // Résoudre le planningWeekId : utiliser planning_id ou planning_week_id
+        const resolvedWeekId = raw.planningId ?? raw.planningWeekId;
+        // Construire l'URL de navigation à partir du champ `lien`
+        const actionUrl = raw.lien ?? this.defaultActionUrl(raw.type, resolvedWeekId);
+        return {
+            id: raw.id.toString(),
+            userId: raw.userId.toString(),
+            type,
+            planningId: resolvedWeekId?.toString() ?? '',
+            message: raw.message,
+            titre: raw.titre,
+            actionUrl,
+            isRead: raw.lu === true,
+            createdAt: raw.dateCreation,
+            readAt: raw.dateLecture
+        };
+    }
+
+    /**
+     * Normalise les codes MySQL vers les types frontend attendus.
+     * MySQL : WORKFLOW_SOUMIS, WORKFLOW_VALIDE, WORKFLOW_REJETE, WORKFLOW_REVISION
+     * Frontend legacy : WORKFLOW_SUBMITTED, WORKFLOW_APPROVED, WORKFLOW_REJECTED, WORKFLOW_MODIFICATION_REQUESTED
+     */
+    private normalizeType(raw: string): WorkflowNotification['type'] {
+        const map: Record<string, WorkflowNotification['type']> = {
+            // Types MySQL natifs
+            WORKFLOW_SOUMIS:   'WORKFLOW_SOUMIS',
+            WORKFLOW_VALIDE:   'WORKFLOW_VALIDE',
+            WORKFLOW_REJETE:   'WORKFLOW_REJETE',
+            WORKFLOW_REVISION: 'WORKFLOW_REVISION',
+            // Types legacy EF Core (compatibilité)
+            WORKFLOW_SUBMITTED:              'WORKFLOW_SUBMITTED',
+            WORKFLOW_APPROVED:               'WORKFLOW_APPROVED',
+            WORKFLOW_REJECTED:               'WORKFLOW_REJECTED',
+            WORKFLOW_REMINDER:               'WORKFLOW_REMINDER',
+            VERSION_CREATED:                 'VERSION_CREATED',
+            WORKFLOW_MODIFICATION_REQUESTED: 'WORKFLOW_MODIFICATION_REQUESTED',
+        };
+        return map[raw] ?? 'WORKFLOW_REMINDER';
+    }
+
+    /**
+     * URL de navigation par défaut selon le type de notification.
+     * SOUMIS/VALIDE/REJETE → page de validation du planning.
+     */
+    private defaultActionUrl(type: string, planningWeekId?: number): string {
+        if (planningWeekId) {
+            const isForValidator = ['WORKFLOW_SOUMIS', 'WORKFLOW_SUBMITTED'].includes(type);
+            return isForValidator
+                ? `/workflow/validation/${planningWeekId}`
+                : `/workflow/mes-soumissions`;
+        }
+        return '/workflow/validation-inbox';
+    }
 }
+

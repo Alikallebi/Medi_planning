@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { Competence, CompetenceService } from '../../../service/competence.service';
+import { RbacService } from 'src/app/demo/service/rbac.service';
 
 @Component({
   selector: 'app-competence',
@@ -14,6 +15,7 @@ export class CompetenceComponent implements OnInit {
   competenceDialog = false;
   submitted = false;
   loading = false;
+  globalFilterValue = '';
   competenceForm: FormGroup;
   editingId: number | null = null;
 
@@ -21,7 +23,8 @@ export class CompetenceComponent implements OnInit {
     private competenceService: CompetenceService,
     private messageService: MessageService,
     private confirmationService: ConfirmationService,
-    private formBuilder: FormBuilder
+    private formBuilder: FormBuilder,
+    public rbac: RbacService
   ) {
     this.competenceForm = this.formBuilder.group({
       nom: ['', Validators.required],
@@ -36,20 +39,6 @@ export class CompetenceComponent implements OnInit {
 
   get nomControl() {
     return this.competenceForm.get('nom');
-  }
-
-  loadCompetences(): void {
-    this.loading = true;
-    this.competenceService.getCompetences().subscribe(
-      (data: Competence[]) => {
-        this.competences = data;
-        this.loading = false;
-      },
-      () => {
-        this.messageService.add({ severity: 'error', summary: 'Erreur', detail: 'Impossible de charger les competences' });
-        this.loading = false;
-      }
-    );
   }
 
   openNew(): void {
@@ -139,4 +128,90 @@ export class CompetenceComponent implements OnInit {
     this.competenceDialog = false;
     this.submitted = false;
   }
+
+// Ajoutez ces propriétés
+viewMode: 'grid' | 'list' = 'list';
+filterStatus: 'all' | 'active' | 'inactive' = 'all';
+filteredCompetences: Competence[] = [];
+
+// Ajoutez ces méthodes
+getActiveCount(): number {
+  return this.competences.filter(c => c.actif).length;
+}
+
+getPersonnelCount(): number {
+  return this.competences.reduce((acc, curr) => acc + this.getCompetencePersonnelCount(curr), 0);
+}
+
+getCompetencePersonnelCount(competence: Competence): number {
+  return 0;
+}
+
+getCompetenceColor(competence: Competence): string {
+  const colors = [
+    'linear-gradient(145deg, #0f3b5e, #1b5a7e)',
+    'linear-gradient(145deg, #10b981, #059669)',
+    'linear-gradient(145deg, #f59e0b, #d97706)',
+    'linear-gradient(145deg, #3b82f6, #2563eb)',
+    'linear-gradient(145deg, #8b5cf6, #6d28d9)'
+  ];
+  return colors[competence.id % colors.length];
+}
+
+getCompetenceGradient(competence: Competence): string {
+  return this.getCompetenceColor(competence);
+}
+
+getPersonnelAvatars(competence: Competence): string[] {
+  // Simule des initiales pour les avatars
+  const initials = ['AB', 'CD', 'EF', 'GH', 'IJ'];
+  return initials.slice(0, Math.min(3, this.getCompetencePersonnelCount(competence)));
+}
+
+onGlobalFilterChange(value: string): void {
+  this.globalFilterValue = value;
+  this.applyFilter();
+}
+
+filterByStatus(status: 'all' | 'active' | 'inactive'): void {
+  this.filterStatus = status;
+  this.applyFilter();
+}
+
+applyFilter(): void {
+  let filtered = [...this.competences];
+  
+  if (this.filterStatus === 'active') {
+    filtered = filtered.filter(c => c.actif);
+  } else if (this.filterStatus === 'inactive') {
+    filtered = filtered.filter(c => !c.actif);
+  }
+  
+  // Appliquer aussi la recherche globale si nécessaire
+  if (this.globalFilterValue) {
+    const searchTerm = this.globalFilterValue.toLowerCase();
+    filtered = filtered.filter(c => 
+      c.nom.toLowerCase().includes(searchTerm) || 
+      (c.description && c.description.toLowerCase().includes(searchTerm))
+    );
+  }
+  
+  this.filteredCompetences = filtered;
+}
+
+// Modifiez loadCompetences pour mettre à jour filteredCompetences
+loadCompetences(): void {
+  this.loading = true;
+  this.competenceService.getCompetences().subscribe(
+    (data: Competence[]) => {
+      this.competences = data;
+      this.filteredCompetences = data;
+      this.loading = false;
+    },
+    () => {
+      this.messageService.add({ severity: 'error', summary: 'Erreur', detail: 'Impossible de charger les competences' });
+      this.loading = false;
+    }
+  );
+}
 }

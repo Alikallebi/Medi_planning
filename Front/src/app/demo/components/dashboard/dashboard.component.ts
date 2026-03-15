@@ -1,6 +1,6 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
-import { Subject, takeUntil } from 'rxjs';
+import { Subject, firstValueFrom, takeUntil } from 'rxjs';
 import { CurrentServiceService, ServiceDashboardSnapshot } from '../../service/current-service.service';
 import { DashboardService, DashboardData, PlanningDataResponse } from '../../service/dashboard.service';
 import { ServiceSelectionService } from '../../service/service-selection.service';
@@ -78,6 +78,11 @@ interface PersonnelAvailability {
     reason?: string;
 }
 
+interface WeekCandidate {
+    weekStart: Date;
+    weekEnd: Date;
+}
+
 @Component({
     selector: 'app-dashboard',
     templateUrl: './dashboard.component.html',
@@ -88,10 +93,16 @@ export class DashboardComponent implements OnInit, OnDestroy {
     selectedDate = new Date();
     serviceLabel = 'Chargement...';
     weekLabel = 'Semaine 25 - 31 Mars 2024';
+    autoSelectedWeek = false;
+    autoSelectedWeekReason = '';
+    planningPeriodTypeLabel = '';
+    planningWorkflowLabel = '';
     
     // Gestion de l'absence de planning
     hasPlanning = true;
     noPlanningMessage = '';
+    planningPendingValidation = false;
+    planningWorkflowStatus = '';
     
     // Données pour le planning
     planningDays = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
@@ -394,6 +405,92 @@ export class DashboardComponent implements OnInit, OnDestroy {
         }
     ];
 
+    // ─── Filtrage dashboard par spécialité (dynamique selon le service) ───────────────
+    dashboardFilter = 'all';
+
+    setDashboardFilter(key: string): void {
+        this.dashboardFilter = key;
+    }
+
+    /**
+     * Retourne la spécialité effective d'une ligne.
+     * Le backend envoie la spécialité tantôt dans `specialty`/`specialite`,
+     * tantôt dans `poste` → mappé sur `role`. On utilise `specialty` en priorité,
+     * sinon on tombe sur `role` (qui contient alors le poste/spécialité réel).
+     */
+    private rowSpecialty(row: PlanningRow): string {
+        const sp = (row.specialty || '').trim();
+        if (sp && sp.toLowerCase() !== 'personnel') { return sp; }
+        return (row.role || '').trim();
+    }
+
+    /**
+     * Boutons-pills dynamiques : extraits des spécialités réelles du service actif.
+     * Format : [{ key, label, count }]
+     */
+    /** Vrai uniquement si le planning a été approuvé en dernier par le super admin (statut VALIDE). */
+    get planningApprovedBySuperAdmin(): boolean {
+        return this.normalizeWorkflowStatus(this.planningWorkflowStatus) === 'VALIDE';
+    }
+
+    get isWorkflowPendingValidation(): boolean {
+        return this.isPendingValidationStatus(this.planningWorkflowStatus);
+    }
+
+    get pendingValidationMessage(): string {
+        const status = this.normalizeWorkflowStatus(this.planningWorkflowStatus);
+        if (status === 'EN_ATTENTE_VALIDATION_FINALE') {
+            return "Ce planning est en validation finale, en attente de l'approbation du Super Administrateur.";
+        }
+        if (status.startsWith('EN_ATTENTE_') || status === 'EN_ATTENTE_VALIDATION') {
+            return 'Ce planning est soumis et attend la validation des étapes configurées.';
+        }
+        return 'Ce planning est en cours de validation.';
+    }
+
+    get approvalWaitingMessage(): string {
+        const status = this.normalizeWorkflowStatus(this.planningWorkflowStatus);
+        if (status === 'REJETE') {
+            return 'Ce planning a été rejeté. Veuillez corriger et resoumettre pour approbation.';
+        }
+        if (status === 'BROUILLON' || status === '') {
+            return "Ce planning est en cours de préparation et n'a pas encore été soumis pour validation.";
+        }
+        if (status === 'EN_ATTENTE_VALIDATION_FINALE') {
+            return "Ce planning est en cours de validation, en attente de l'approbation finale du Super Administrateur.";
+        }
+        return 'Ce planning est soumis et attend la validation des étapes configurées.';
+    }
+
+    get availableFilters(): { key: string; label: string; count: number }[] {
+        const counts = new Map<string, number>();
+        for (const row of this.planningRows) {
+            const key = this.rowSpecialty(row).toLowerCase();
+            if (key && key !== 'personnel') {
+                counts.set(key, (counts.get(key) || 0) + 1);
+            }
+        }
+        const items = Array.from(counts.entries())
+            .map(([key, count]) => ({
+                key,
+                label: key.charAt(0).toUpperCase() + key.slice(1),
+                count
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+
+        return [{ key: 'all', label: 'Tous', count: this.planningRows.length }, ...items];
+    }
+
+    get filteredPlanningRows(): PlanningRow[] {
+        if (this.dashboardFilter === 'all') {
+            return this.planningRows;
+        }
+        return this.planningRows.filter(row =>
+            this.rowSpecialty(row).toLowerCase() === this.dashboardFilter
+        );
+    }
+    // ────────────────────────────────────────────────────────────────────────────
+
     // Statistiques supplémentaires
     occupancyRate = 85;
     conflictCount = 3;
@@ -433,7 +530,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
     loadDashboardData(serviceId: string): void {
         console.log('🟢 DashboardComponent.loadDashboardData() appelé avec serviceId:', serviceId);
         this.isLoading = true;
-        this.hasPlanning = true; // Réinitialiser
+        this.hasPlanning = false; // Défaut : pas de planning jusqu'à preuve du contraire
+        this.planningPendingValidation = false;
+        this.planningWorkflowStatus = '';
+        this.dashboardFilter = 'all'; // réinitialiser le filtre au changement de service
         
         // Obtenir le contexte utilisateur et calculer le filtre de périmètre
         const userContext = this.authService.getCurrentUser();
@@ -449,25 +549,23 @@ export class DashboardComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: (data) => {
                     console.log('✅ Données réelles reçues (avec périmètre), appel applyRealData()');
-                    
-                    // Vérifier si le service a un planning
-                    if (!data.planningOverview || (data.planningOverview.totalAssignments === 0 && data.stats.postesPourvus === 0)) {
-                        console.log('⚠️ Aucun planning trouvé pour ce service');
+                    this.applyRealData(data);
+                    // Charger le planning sur un service explicite uniquement.
+                    // Évite le fallback forcé vers serviceId=1 (Cardiologie).
+                    const planningServiceId = this.resolvePlanningServiceId(actualServiceId, filter);
+                    if (!planningServiceId) {
                         this.hasPlanning = false;
-                        this.noPlanningMessage = `Le service "${this.serviceLabel}" n'a pas encore créé son planning.`;
-                        this.applyRealData(data);
+                        this.noPlanningMessage = 'Sélectionnez un service pour afficher le planning et son workflow.';
                         this.isLoading = false;
-                    } else {
-                        this.hasPlanning = true;
-                        this.applyRealData(data);
-                        
-                        // Charger le planning détaillé
-                        this.loadPlanningDetails(actualServiceId || '1', this.serviceLabel);
+                        return;
                     }
+                    this.loadPlanningDetails(planningServiceId, this.serviceLabel);
                 },
                 error: (error) => {
                     console.error('❌ Erreur chargement dashboard, fallback vers mock:', error);
-                    this.hasPlanning = true; // On a des données mock
+                    this.hasPlanning = false;
+                    this.noPlanningMessage = `Impossible de charger les données du service "${this.serviceLabel}".`;
+                    this.isLoading = false;
                     // Fallback sur les données mockées
                     this.currentServiceService.loadDashboardSnapshot(serviceId)
                         .pipe(takeUntil(this.destroy$))
@@ -479,39 +577,256 @@ export class DashboardComponent implements OnInit, OnDestroy {
             });
     }
 
-    private loadPlanningDetails(serviceId: string, serviceName: string): void {
-        console.log('🔵 Chargement du planning détaillé pour serviceId:', serviceId);
-        
-        // Calculer la date de début de semaine (lundi de la semaine en cours)
+    private async loadPlanningDetails(serviceId: string, serviceName: string): Promise<void> {
+        console.log('🔵 Chargement du planning de la semaine courante pour serviceId:', serviceId);
+
+        // Toujours utiliser la semaine courante (lundi au dimanche de cette semaine)
         const today = new Date();
-        const dayOfWeek = today.getDay(); // 0 = dimanche, 1 = lundi, etc.
-        const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek; // Aller au lundi
+        const dayOfWeek = today.getDay();
+        const mondayDiff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
         const weekStart = new Date(today);
-        weekStart.setDate(today.getDate() + diff);
+        weekStart.setDate(today.getDate() + mondayDiff);
         weekStart.setHours(0, 0, 0, 0);
-        
-        // Date de fin de semaine (dimanche)
         const weekEnd = new Date(weekStart);
         weekEnd.setDate(weekStart.getDate() + 6);
         weekEnd.setHours(23, 59, 59, 999);
-        
+
+        // Mettre à jour selectedDate pour que getDayDate() affiche les bonnes dates de colonnes
+        this.selectedDate = new Date(weekStart);
+
+        // Mettre à jour weekLabel avec la semaine courante
+        const fmt = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+        this.weekLabel = `Semaine ${fmt(weekStart)} - ${fmt(weekEnd)}`;
+        this.autoSelectedWeek = false;
+        this.autoSelectedWeekReason = '';
+        console.log('📅 Semaine courante dashboard:', fmt(weekStart), '-', fmt(weekEnd));
+
         // Obtenir le filtre de périmètre
         const userContext = this.authService.getCurrentUser();
         const filter = this.perimeterService.getPerimeterFilter(userContext);
-        
-        this.dashboardService.getPlanningDataWithPerimeter(filter, serviceId, serviceName, weekStart, weekEnd)
-            .pipe(takeUntil(this.destroy$))
-            .subscribe({
-                next: (planningData) => {
-                    console.log('✅ Planning détaillé reçu (avec périmètre):', planningData);
-                    if (planningData) {
-                        this.transformPlanningData(planningData);
+
+        try {
+            const candidates = await this.buildWeekCandidates(filter, serviceId, weekStart, weekEnd);
+            let fallbackCandidate: { data: PlanningDataResponse; week: WeekCandidate } | null = null;
+
+            for (const week of candidates) {
+                const planningData = await firstValueFrom(
+                    this.dashboardService.getPlanningDataWithPerimeter(filter, serviceId, serviceName, week.weekStart, week.weekEnd)
+                );
+
+                const hasPersonnel = !!planningData?.personnel?.length;
+                if (!hasPersonnel || !planningData) {
+                    continue;
+                }
+
+                const wfStatus = this.normalizeWorkflowStatus(planningData.workflowStatus);
+
+                // Priorité absolue : afficher une semaine validée (inclut planning urgence validé super-admin).
+                if (wfStatus === 'VALIDE') {
+                    this.applyPlanningState(planningData, week.weekStart, week.weekEnd);
+                    if (this.toIsoDateOnly(week.weekStart) !== this.toIsoDateOnly(weekStart)) {
+                        this.autoSelectedWeek = true;
+                        this.autoSelectedWeekReason = 'Semaine validée automatiquement affichée (validation Super Admin)';
                     }
                     this.isLoading = false;
-                },
-                error: (error) => {
-                    console.error('❌ Erreur chargement planning détaillé:', error);
-                    this.isLoading = false;
+                    return;
+                }
+
+                // Fallback si aucune semaine validée trouvée.
+                if (!fallbackCandidate) {
+                    fallbackCandidate = { data: planningData, week };
+                }
+            }
+
+            if (fallbackCandidate) {
+                this.applyPlanningState(fallbackCandidate.data, fallbackCandidate.week.weekStart, fallbackCandidate.week.weekEnd);
+                if (this.toIsoDateOnly(fallbackCandidate.week.weekStart) !== this.toIsoDateOnly(weekStart)) {
+                    this.autoSelectedWeek = true;
+                    this.autoSelectedWeekReason = 'Semaine la plus récente disponible automatiquement affichée';
+                }
+                this.isLoading = false;
+                return;
+            }
+
+            this.hasPlanning = false;
+            this.noPlanningMessage = `Aucun planning disponible pour "${this.serviceLabel}" cette semaine (${fmt(weekStart)} – ${fmt(weekEnd)}).`;
+            this.isLoading = false;
+        } catch (error) {
+            console.error('❌ Erreur chargement planning multi-semaines:', error);
+            this.hasPlanning = false;
+            this.noPlanningMessage = `Impossible de charger le planning pour "${this.serviceLabel}".`;
+            this.isLoading = false;
+        }
+    }
+
+    private async buildWeekCandidates(
+        filter: PerimeterFilter,
+        serviceId: string,
+        currentWeekStart: Date,
+        currentWeekEnd: Date
+    ): Promise<WeekCandidate[]> {
+        const rows = await firstValueFrom(
+            this.dashboardService.getPlanningOverviewRowsWithPerimeter(filter, serviceId)
+        );
+
+        const byWeekKey = new Map<string, WeekCandidate>();
+        const currentKey = this.toIsoDateOnly(currentWeekStart);
+        byWeekKey.set(currentKey, {
+            weekStart: new Date(currentWeekStart),
+            weekEnd: new Date(currentWeekEnd)
+        });
+
+        for (const row of rows) {
+            const rowStartRaw = row?.weekStart;
+            if (!rowStartRaw) {
+                continue;
+            }
+
+            const rowStart = new Date(rowStartRaw);
+            if (Number.isNaN(rowStart.getTime())) {
+                continue;
+            }
+
+            rowStart.setHours(0, 0, 0, 0);
+            const rowEnd = row?.weekEnd ? new Date(row.weekEnd) : new Date(rowStart);
+            if (Number.isNaN(rowEnd.getTime())) {
+                rowEnd.setTime(rowStart.getTime());
+            }
+            rowEnd.setHours(23, 59, 59, 999);
+
+            const key = this.toIsoDateOnly(rowStart);
+            if (!byWeekKey.has(key)) {
+                byWeekKey.set(key, { weekStart: rowStart, weekEnd: rowEnd });
+            }
+        }
+
+        return Array.from(byWeekKey.values())
+            .sort((a, b) => b.weekStart.getTime() - a.weekStart.getTime());
+    }
+
+    private resolvePlanningServiceId(actualServiceId: string | undefined, filter: PerimeterFilter): string | null {
+        if (actualServiceId && actualServiceId !== 'all') {
+            return actualServiceId;
+        }
+        if (filter.serviceId) {
+            return String(filter.serviceId);
+        }
+        return null;
+    }
+
+    private applyPlanningState(planningData: PlanningDataResponse, weekStart: Date, weekEnd: Date): void {
+        const fmt = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+
+        this.selectedDate = new Date(weekStart);
+        this.weekLabel = `Semaine ${fmt(weekStart)} - ${fmt(weekEnd)}`;
+
+        this.hasPlanning = true;
+        this.transformPlanningData(planningData);
+
+        const wfStatus = this.normalizeWorkflowStatus(planningData.workflowStatus);
+        this.planningWorkflowStatus = wfStatus;
+        this.planningPendingValidation = this.isPendingValidationStatus(wfStatus);
+        this.planningWorkflowLabel = this.getWorkflowDisplayLabel(wfStatus);
+        this.planningPeriodTypeLabel = this.getPeriodTypeLabel(weekStart, weekEnd);
+
+        const wfId = planningData.weekWorkflowId || planningData.workflowId;
+        if (wfId) {
+            this.loadWorkflowSteps(wfId);
+        } else {
+            this.workflowSteps = [];
+        }
+    }
+
+    private toIsoDateOnly(date: Date): string {
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    private getWorkflowDisplayLabel(status: string): string {
+        const normalized = this.normalizeWorkflowStatus(status);
+        if (normalized === 'VALIDE') {
+            return 'Workflow: validé (toutes les étapes)';
+        }
+        if (normalized === 'REJETE') {
+            return 'Workflow: rejeté';
+        }
+        if (this.isPendingValidationStatus(normalized)) {
+            return 'Workflow: en attente de validation';
+        }
+        return 'Workflow: brouillon';
+    }
+
+    private getPeriodTypeLabel(weekStart: Date, weekEnd: Date): string {
+        const days = Math.max(1, Math.round((weekEnd.getTime() - weekStart.getTime()) / 86400000) + 1);
+        if (days <= 7) {
+            return 'Période: hebdomadaire';
+        }
+        if (days >= 28 && days <= 31) {
+            return 'Période: mensuelle';
+        }
+        return `Période: ${days} jours`;
+    }
+
+    private loadWorkflowSteps(planningId: number): void {
+        this.dashboardService.getWorkflowPlanningDetails(planningId)
+            .pipe(takeUntil(this.destroy$))
+            .subscribe({
+                next: (data) => {
+                    if (!data || !data.etapes || data.etapes.length === 0) {
+                        this.workflowSteps = [];
+                        return;
+                    }
+                    const etapes: any[] = data.etapes;
+                    const planning = data.planning;
+                    const historique: any[] = data.historique || [];
+                    const etapeActuelle: number = planning?.etapeActuelle ?? 1;
+                    const dbStatut: string = planning?.statut ?? '';
+                    const prochainNom: string = planning?.prochainValidateurNom || '';
+
+                    this.workflowSteps = etapes.map(etape => {
+                        const stepNum: number = etape.order;
+                        let status: WorkflowStep['status'];
+                        let statusLabel: string;
+
+                        if (dbStatut === 'VALIDE') {
+                            status = 'done'; statusLabel = 'Validé';
+                        } else if (dbStatut === 'REJETE') {
+                            if (stepNum < etapeActuelle)      { status = 'done';        statusLabel = 'Validé'; }
+                            else if (stepNum === etapeActuelle) { status = 'blocked';    statusLabel = 'Rejeté'; }
+                            else                               { status = 'pending';     statusLabel = 'En attente'; }
+                        } else if (!dbStatut || dbStatut === 'BROUILLON') {
+                            status = 'pending'; statusLabel = 'En attente';
+                        } else {
+                            // EN_ATTENTE_VALIDATION, EN_ATTENTE_VALIDATION_FINALE…
+                            if (stepNum < etapeActuelle)      { status = 'done';        statusLabel = 'Validé'; }
+                            else if (stepNum === etapeActuelle) { status = 'in-progress'; statusLabel = 'En cours'; }
+                            else                               { status = 'pending';     statusLabel = 'En attente'; }
+                        }
+
+                        const histEntry = historique.find(h => parseInt(h.stepId, 10) === stepNum);
+                        let assignedTo: string | undefined;
+                        if (status === 'done' && histEntry) {
+                            assignedTo = histEntry.actorRole;
+                        } else if (status === 'in-progress' && prochainNom) {
+                            assignedTo = prochainNom;
+                        } else {
+                            assignedTo = etape.validatorRole;
+                        }
+
+                        return {
+                            id: String(etape.id),
+                            title: etape.label || `Étape ${stepNum}`,
+                            subtitle: status === 'done' ? 'Approuvé'
+                                    : status === 'blocked' ? 'Rejeté'
+                                    : status === 'in-progress' ? 'En attente de validation'
+                                    : 'En attente',
+                            status,
+                            statusLabel,
+                            assignedTo
+                        } as WorkflowStep;
+                    });
                 }
             });
     }
@@ -519,25 +834,28 @@ export class DashboardComponent implements OnInit, OnDestroy {
     private transformPlanningData(planningData: any): void {
         console.log('🔄 Transformation du planning en vue grille...');
         
-        // Créer une map pour le personnel
+        // Créer une map pour le personnel — normaliser les IDs en String pour éviter les
+        // problèmes de correspondance numérique/chaîne (MySQL retourne des entiers).
         const personnelMap = new Map<string, any>();
         planningData.personnel.forEach((p: any) => {
-            personnelMap.set(p.id, p);
+            personnelMap.set(String(p.id), p);
         });
         
-        // Grouper les affectations par personnel
+        // Grouper les affectations par personnel (clés normalisées en String)
         const assignmentsByPersonnel = new Map<string, Map<number, any>>();
         
         planningData.assignments.forEach((assignment: any) => {
-            if (!assignmentsByPersonnel.has(assignment.personnelId)) {
-                assignmentsByPersonnel.set(assignment.personnelId, new Map());
+            const pid = String(assignment.personnelId);
+            if (!assignmentsByPersonnel.has(pid)) {
+                assignmentsByPersonnel.set(pid, new Map());
             }
-            assignmentsByPersonnel.get(assignment.personnelId)!.set(assignment.day, assignment);
+            assignmentsByPersonnel.get(pid)!.set(Number(assignment.day), assignment);
         });
         
         // Construire les lignes du planning
         const rows: PlanningRow[] = [];
         
+        // D'abord : personnel ayant des affectations
         assignmentsByPersonnel.forEach((assignmentsMap, personnelId) => {
             const personnel = personnelMap.get(personnelId);
             if (!personnel) return;
@@ -553,22 +871,53 @@ export class DashboardComponent implements OnInit, OnDestroy {
                         personnel: `${personnel.prenom} ${personnel.nom}`
                     });
                 } else {
-                    // Pas d'affectation = Repos
-                    cells.push({ status: 'repos' });
+                    // Pas d'affectation ce jour = case vide
+                    cells.push({});
                 }
             }
             
             rows.push({
                 id: personnelId,
                 name: `${personnel.prenom} ${personnel.nom}`,
-                role: personnel.poste || 'Personnel',
-                specialty: personnel.specialite || '',
+                role: personnel.poste || personnel.role || 'Personnel',
+                // Essayer tous les noms de champ possibles envoyés par le backend
+                specialty: personnel.specialite || personnel.specialty || personnel.Specialite || '',
                 cells: cells,
                 stats: this.calculatePersonnelStats(cells)
             });
         });
+
+        // Ensuite : personnel sans aucune affectation (lignes vides mais visibles)
+        planningData.personnel.forEach((p: any) => {
+            if (!assignmentsByPersonnel.has(String(p.id))) {
+                const emptyCells: PlanningCell[] = Array.from({ length: 7 }, () => ({}));
+                rows.push({
+                    id: String(p.id),
+                    name: `${p.prenom} ${p.nom}`,
+                    role: p.poste || p.role || 'Personnel',
+                    specialty: p.specialite || p.specialty || p.Specialite || '',
+                    cells: emptyCells,
+                    stats: { totalHours: 0, nightShifts: 0, weekendShifts: 0 }
+                });
+            }
+        });
         
-        console.log('✅ Planning transformé:', rows.length, 'lignes');
+        console.log('✅ Planning transformé:', rows.length, 'lignes (dont', planningData.personnel.length - assignmentsByPersonnel.size, 'sans affectations)');
+        if (rows.length === 0 && planningData.personnel?.length > 0) {
+            // Sécurité : si aucun row mais du personnel existe, les afficher quand même
+            planningData.personnel.forEach((p: any) => {
+                const emptyCells: PlanningCell[] = Array.from({ length: 7 }, () => ({}));
+                rows.push({
+                    id: String(p.id),
+                    name: `${p.prenom} ${p.nom}`,
+                    role: p.poste || p.role || 'Personnel',
+                    specialty: p.specialite || p.specialty || p.Specialite || '',
+                    cells: emptyCells,
+                    stats: { totalHours: 0, nightShifts: 0, weekendShifts: 0 }
+                });
+            });
+        }
+        this.dashboardFilter = 'all'; // reset pills quand les données du service changent
         this.planningRows = rows;
     }
     
@@ -616,6 +965,22 @@ export class DashboardComponent implements OnInit, OnDestroy {
         });
         
         return { totalHours, nightShifts, weekendShifts };
+    }
+
+    private normalizeWorkflowStatus(status?: string | null): string {
+        return (status || '').trim().toUpperCase();
+    }
+
+    private isPendingValidationStatus(status?: string | null): boolean {
+        const normalizedStatus = this.normalizeWorkflowStatus(status);
+        return normalizedStatus === 'EN_COURS_VALIDATION'
+            || normalizedStatus === 'EN_ATTENTE_VALIDATION'
+            || normalizedStatus === 'EN_ATTENTE_VALIDATION_N1'
+            || normalizedStatus === 'EN_ATTENTE_VALIDATION_N2'
+            || normalizedStatus === 'EN_ATTENTE_VALIDATION_RH'
+            || normalizedStatus === 'EN_ATTENTE_VALIDATION_FINALE'
+            || normalizedStatus === 'EN_ATTENTE_N1'
+            || normalizedStatus === 'EN_ATTENTE_N2';
     }
 
     private applyRealData(data: DashboardData): void {
@@ -725,6 +1090,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
             subtitle: index === 1 ? `Validation ${snapshot.serviceLabel}` : step.subtitle
         }));
 
+        this.dashboardFilter = 'all'; // reset pills
         this.planningRows = this.planningRows.map((row, index) => ({
             ...row,
             specialty: snapshot.serviceLabel,
@@ -762,9 +1128,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Vérifie si le bouton "Créer un planning" doit être affiché
-     * - Super admin, Admin GTA, Validateur RH : toujours visible
-     * - Chef de service : visible uniquement si le service sélectionné est le leur
+     * Vérifie si le bouton "Créer un planning" doit être affiché.
+     * - Super admin   : toujours visible
+     * - Admin GTA     : toujours visible
+    * - Validateur RH / Planificateur RH : jamais visible (validation uniquement)
+     * - Chef de service : visible si le service sélectionné est le leur
+     * - Chef de pôle  : visible si le service sélectionné appartient à leur pôle
      */
     canShowCreatePlanningButton(): boolean {
         const userContext = this.authService.getCurrentUser();
@@ -772,26 +1141,33 @@ export class DashboardComponent implements OnInit, OnDestroy {
             return false;
         }
 
-        // Pour les rôles avec permission globale de création
-        if (userContext.permissions.canCreatePlanning) {
-            // Super-admin, admin-gta, validateur-rh ont toujours accès
-            if (userContext.roleNormalized === 'super-admin' || 
-                userContext.roleNormalized === 'admin-gta' || 
-                userContext.roleNormalized === 'validateur-rh') {
-                return true;
-            }
+        const role = userContext.roleNormalized;
 
-            // Pour chef-service, vérifier si le service sélectionné est le leur
-            if (userContext.roleNormalized === 'chef-service') {
-                const selectedService = this.serviceSelectionService.getCurrentService();
-                // Afficher le bouton seulement si le service sélectionné correspond au leur
-                return selectedService !== null && 
-                       userContext.serviceId !== undefined && 
-                       selectedService.id === userContext.serviceId;
-            }
-
-            // Autres rôles avec canCreatePlanning (planificateur-urgence, superviseur-internes)
+        // Super admin, Admin GTA : toujours visible
+        if (role === 'super-admin' || role === 'admin-gta') {
             return true;
+        }
+
+        // Rôles RH de validation : pas de création de planning
+        if (role === 'validateur-rh' || role === 'planificateur-rh') {
+            return false;
+        }
+
+        // Chef de service : visible uniquement pour son propre service
+        if (role === 'chef-service') {
+            const selectedService = this.serviceSelectionService.getCurrentService();
+            return selectedService !== null &&
+                   userContext.serviceId !== undefined &&
+                   selectedService.id === userContext.serviceId;
+        }
+
+        // Chef de pôle : visible si le service sélectionné appartient à son pôle
+        if (role === 'chef-pole') {
+            const selectedService = this.serviceSelectionService.getCurrentService();
+            return selectedService !== null &&
+                   userContext.poleId !== undefined &&
+                   selectedService.poleId !== undefined &&
+                   selectedService.poleId === userContext.poleId;
         }
 
         return false;
@@ -807,10 +1183,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
             return '';
         }
 
+        // Utiliser selectedDate (= weekStart du planning chargé) comme base
+        // et ajouter directement dayIndex pour aligner avec les dayIndex des affectations
         const baseDate = new Date(this.selectedDate);
-        const currentDay = baseDate.getDay();
-        const mondayOffset = currentDay === 0 ? -6 : 1 - currentDay;
-        baseDate.setDate(baseDate.getDate() + mondayOffset + dayIndex);
+        baseDate.setDate(baseDate.getDate() + dayIndex);
 
         const d = `${baseDate.getDate()}`.padStart(2, '0');
         const m = `${baseDate.getMonth() + 1}`.padStart(2, '0');

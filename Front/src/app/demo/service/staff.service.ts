@@ -42,8 +42,12 @@ create(data:any) {
 return this.http.post(`${this.apiUrl}/staff`, data);
 }
 
-update(id:number,data:any) {
-return this.http.put(`${this.apiUrl}/staff/${id}`, data);
+update(id:number,data:any): Observable<any> {
+return this.http.put<any>(`${this.apiUrl}/staff/${id}`, data);
+}
+
+updateProfilePhoto(id: number, photo: string | null): Observable<any> {
+return this.http.put<any>(`${this.apiUrl}/staff/${id}/photo`, { photo });
 }
 
 delete(id:number) {
@@ -67,6 +71,10 @@ return this.http.get<any[]>(`${this.apiUrl}/services`);
 
 getCompetences() {
 return this.http.get<any[]>(`${this.apiUrl}/competences`);
+}
+
+getMetiers() {
+return this.http.get<any[]>(`${this.apiUrl}/metiers`);
 }
 
 getRoleCatalog() {

@@ -96,6 +96,7 @@ export class PerimeterService {
                 };
 
             case 'validateur-rh':
+            case 'planificateur-rh':
                 // RH peut voir tout mais pas modifier
                 return {
                     filterType: 'all',

@@ -5,6 +5,8 @@ import { Assignment, PlanningData, ValidationResult } from '../api/planning.mode
     providedIn: 'root'
 })
 export class RuleValidationService {
+    private readonly REST_SHIFT_TYPES = new Set(['conges', 'conge', 'repos', 'ca', 'rtt', 'maladie', 'formation', 'absence']);
+
     validateAssignment(assignment: Assignment, planning: PlanningData): ValidationResult {
         const violations: string[] = [];
 
@@ -58,6 +60,10 @@ export class RuleValidationService {
     }
 
     private violatesRestRule(candidate: Assignment, planning: PlanningData): boolean {
+        if (this.isRestOrLeave(candidate.shiftType)) {
+            return false;
+        }
+
         const previousDay = planning.assignments.find(item =>
             item.personnelId === candidate.personnelId &&
             item.day === candidate.day - 1 &&
@@ -73,10 +79,18 @@ export class RuleValidationService {
         const previousIsNight = previousDay?.shiftType === 'nuit' || previousDay?.shiftType === 'garde';
         const nextIsDay = nextDay?.shiftType === 'jour';
 
+        if (this.isRestOrLeave(previousDay?.shiftType) || this.isRestOrLeave(nextDay?.shiftType)) {
+            return false;
+        }
+
         if ((candidate.shiftType === 'jour' && previousIsNight) || (candidate.shiftType === 'nuit' && nextIsDay)) {
             return true;
         }
 
         return false;
+    }
+
+    private isRestOrLeave(shiftType?: string): boolean {
+        return !!shiftType && this.REST_SHIFT_TYPES.has(shiftType.toLowerCase());
     }
 }

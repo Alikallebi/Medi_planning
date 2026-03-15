@@ -10,8 +10,8 @@
     </div>
     
     <div class="header-actions">
-      <button pButton type="button" label="Nouveau rôle" icon="pi pi-plus" class="p-button-primary" (click)="createRole()"></button>
-      <button pButton type="button" label="Importer" icon="pi pi-upload" class="p-button-outlined" (click)="importRoles()"></button>
+      <button pButton type="button" label="Nouveau rôle" icon="pi pi-plus" class="p-button-primary" *ngIf="rbac.canAdmin('admin.roles')" (click)="createRole()"></button>
+      <button pButton type="button" label="Importer" icon="pi pi-upload" class="p-button-outlined" *ngIf="rbac.canAdmin('admin.roles')" (click)="importRoles()"></button>
       <button pButton type="button" label="Exporter" icon="pi pi-download" class="p-button-outlined" (click)="exportRoles()"></button>
       <button pButton type="button" icon="pi pi-question-circle" class="p-button-rounded p-button-text" (click)="showHelp()" pTooltip="Aide" tooltipPosition="bottom"></button>
     </div>
@@ -129,19 +129,25 @@
             </div>
             <div class="metadata-item">
               <span class="label">Utilisateurs:</span>
-              <span class="value">{{ selectedRole.usersCount }}</span>
+              <span class="value">{{ getSelectedRoleUsersCount() }}</span>
+              <small class="users-preview-loading" *ngIf="!roleUsersLoaded">Chargement des utilisateurs...</small>
+
+              <div class="users-preview" *ngIf="roleUsersLoaded && roleUsers.length > 0">
+                <span class="user-chip" *ngFor="let user of getRoleUsersPreview()">{{ user.prenom }} {{ user.nom }}</span>
+                <span class="user-chip more" *ngIf="getRemainingRoleUsersCount() > 0">+{{ getRemainingRoleUsersCount() }} autres</span>
+              </div>
             </div>
           </div>
 
-          <div class="role-actions" *ngIf="selectedRole.type !== 'system'">
+          <div class="role-actions" *ngIf="selectedRole.type !== 'system' && rbac.canAdmin('admin.roles')">
             <button pButton type="button" label="Modifier" icon="pi pi-pencil" class="p-button-outlined" (click)="editRole()"></button>
             <button pButton type="button" label="Dupliquer" icon="pi pi-copy" class="p-button-outlined" (click)="duplicateRole()"></button>
             <button pButton type="button" label="Tester" icon="pi pi-play" class="p-button-outlined" (click)="testPermissions()"></button>
-            <button pButton type="button" label="Supprimer" icon="pi pi-trash" class="p-button-outlined p-button-danger" (click)="deleteRole()" [disabled]="selectedRole.usersCount > 0"></button>
+            <button pButton type="button" label="Supprimer" icon="pi pi-trash" class="p-button-outlined p-button-danger" (click)="deleteRole()" [disabled]="getSelectedRoleUsersCount() > 0"></button>
           </div>
           
           <div class="role-actions" *ngIf="selectedRole.type === 'system'">
-            <button pButton type="button" label="Dupliquer" icon="pi pi-copy" class="p-button-outlined" (click)="duplicateRole()"></button>
+            <button pButton type="button" label="Dupliquer" icon="pi pi-copy" class="p-button-outlined" *ngIf="rbac.canAdmin('admin.roles')" (click)="duplicateRole()"></button>
             <button pButton type="button" label="Tester" icon="pi pi-play" class="p-button-outlined" (click)="testPermissions()"></button>
           </div>
 
@@ -157,7 +163,7 @@
             <i class="pi pi-lock"></i> Permissions
           </button>
           <button type="button" [class.active]="activeTab === 'users'" (click)="setActiveTab('users')" class="tab-btn">
-            <i class="pi pi-users"></i> Utilisateurs ({{ selectedRole.usersCount }})
+            <i class="pi pi-users"></i> Utilisateurs ({{ getSelectedRoleUsersCount() }})
           </button>
           <button type="button" [class.active]="activeTab === 'hierarchy'" (click)="setActiveTab('hierarchy')" class="tab-btn">
             <i class="pi pi-sitemap"></i> Héritage
@@ -171,10 +177,12 @@
         <div class="tab-content">
           <!-- Onglet Permissions -->
           <div *ngIf="activeTab === 'permissions'" class="permissions-tab">
-            <div class="permissions-actions">
-              <button pButton type="button" label="Tout Lecture" class="p-button-sm p-button-outlined" (click)="setAllPermissions('read')"></button>
-              <button pButton type="button" label="Tout Écriture" class="p-button-sm p-button-outlined" (click)="setAllPermissions('write')"></button>
-              <button pButton type="button" label="Tout Aucun" class="p-button-sm p-button-outlined" (click)="setAllPermissions('none')"></button>
+            <div class="permissions-actions" *ngIf="rbac.canEdit('admin.roles')">
+              <button pButton type="button" label="📖 Tout Lecture" class="p-button-sm p-button-outlined" (click)="setAllPermissions('read')"></button>
+              <button pButton type="button" label="✏️ Tout Écriture" class="p-button-sm p-button-outlined" (click)="setAllPermissions('write')"></button>
+              <button pButton type="button" label="✅ Tout Validation" class="p-button-sm p-button-outlined" (click)="setAllPermissions('validate')"></button>
+              <button pButton type="button" label="👑 Tout Admin" class="p-button-sm p-button-outlined p-button-warning" (click)="setAllPermissions('admin')"></button>
+              <button pButton type="button" label="❌ Tout Aucun" class="p-button-sm p-button-outlined p-button-danger" (click)="setAllPermissions('none')"></button>
             </div>
 
             <div class="permissions-legend">
@@ -233,8 +241,17 @@
           <!-- Onglet Utilisateurs -->
           <div *ngIf="activeTab === 'users'" class="users-tab">
             <div class="users-header">
-              <h3>{{ roleUsers.length }} utilisateurs avec le rôle {{ selectedRole.name }}</h3>
-              <button pButton type="button" label="Ajouter des utilisateurs" icon="pi pi-plus" class="p-button-primary" (click)="addUsers()"></button>
+              <h3 *ngIf="!roleUsersLoaded">Chargement des utilisateurs du rôle {{ selectedRole.name }}...</h3>
+              <h3 *ngIf="roleUsersLoaded && roleUsers.length === 0">Aucun utilisateur avec le rôle {{ selectedRole.name }}</h3>
+              <h3 *ngIf="roleUsersLoaded && roleUsers.length > 0">
+                <span>Utilisateurs du rôle {{ selectedRole.name }} :</span>
+                <span class="users-inline-list">
+                  <ng-container *ngFor="let user of roleUsers; let last = last">
+                    {{ user.prenom }} {{ user.nom }}<span *ngIf="!last">, </span>
+                  </ng-container>
+                </span>
+              </h3>
+              <button pButton type="button" label="Ajouter des utilisateurs" icon="pi pi-plus" class="p-button-primary" *ngIf="rbac.canAdmin('admin.roles')" (click)="addUsers()"></button>
             </div>
 
             <div class="users-list">
@@ -264,45 +281,67 @@
           <div *ngIf="activeTab === 'hierarchy'" class="hierarchy-tab">
             <div class="hierarchy-info">
               <h3>Hiérarchie des rôles</h3>
-              <p>Les rôles peuvent hériter des permissions d'autres rôles</p>
+              <p>Affichage réel de l'héritage du rôle sélectionné</p>
             </div>
 
-            <div class="hierarchy-tree">
-              <div class="tree-node root">
-                <div class="node-content">Super Admin</div>
-                <div class="node-children">
-                  <div class="tree-node">
-                    <div class="node-content">Admin GTA</div>
-                    <div class="node-children">
-                      <div class="tree-node">
-                        <div class="node-content">Chef de Pôle</div>
-                        <div class="node-children">
-                          <div class="tree-node">
-                            <div class="node-content">Chef de Service</div>
-                            <div class="node-children">
-                              <div class="tree-node">
-                                <div class="node-content">Chef d'Équipe</div>
-                                <div class="node-children">
-                                  <div class="tree-node">
-                                    <div class="node-content">Staff</div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+            <div class="hierarchy-tree dynamic-tree" *ngIf="selectedRole">
+              <div class="hierarchy-column" *ngIf="getParentRole(selectedRole) as parentRole; else noParentRole">
+                <span class="hierarchy-label">Rôle parent</span>
+                <div class="node-content parent-node">
+                  <i class="pi" [ngClass]="getRoleIcon(parentRole)"></i>
+                  <span>{{ parentRole.name }}</span>
+                </div>
+              </div>
+
+              <ng-template #noParentRole>
+                <div class="hierarchy-column empty-column">
+                  <span class="hierarchy-label">Rôle parent</span>
+                  <div class="node-content ghost-node">Aucun rôle parent</div>
+                </div>
+              </ng-template>
+
+              <div class="hierarchy-column current-column">
+                <span class="hierarchy-label">Rôle sélectionné</span>
+                <div class="node-content current-node" [style.border-color]="selectedRole.color" [style.color]="selectedRole.color">
+                  <i class="pi" [ngClass]="getRoleIcon(selectedRole)"></i>
+                  <span>{{ selectedRole.name }}</span>
+                </div>
+                <small *ngIf="getParentRole(selectedRole)">Permissions héritées possibles : {{ getInheritedPermissionsCount(selectedRole) }}</small>
+              </div>
+
+              <div class="hierarchy-column" *ngIf="getChildRoles(selectedRole).length > 0; else noChildRoles">
+                <span class="hierarchy-label">Rôles enfants</span>
+                <div class="children-list">
+                  <div class="node-content child-node" *ngFor="let childRole of getChildRoles(selectedRole)">
+                    <i class="pi" [ngClass]="getRoleIcon(childRole)"></i>
+                    <span>{{ childRole.name }}</span>
+                    <small>{{ childRole.usersCount }} utilisateur(s)</small>
                   </div>
                 </div>
               </div>
+
+              <ng-template #noChildRoles>
+                <div class="hierarchy-column empty-column">
+                  <span class="hierarchy-label">Rôles enfants</span>
+                  <div class="node-content ghost-node">Aucun rôle enfant</div>
+                </div>
+              </ng-template>
             </div>
 
-            <div class="inheritance-info" *ngIf="selectedRole.parentRoleId">
+            <div class="inheritance-info" *ngIf="getParentRole(selectedRole) as parentRole">
               <h4>Hérite des permissions de :</h4>
-              <div class="parent-role">
-                <!-- Info du rôle parent -->
+              <div class="parent-role detailed-parent">
+                <div class="parent-role-main">
+                  <i class="pi" [ngClass]="getRoleIcon(parentRole)"></i>
+                  <strong>{{ parentRole.name }}</strong>
+                </div>
+                <span>{{ getInheritedPermissionsCount(selectedRole) }} permission(s) potentiellement héritée(s)</span>
               </div>
+            </div>
+
+            <div class="inheritance-info no-inheritance" *ngIf="!hasInheritance(selectedRole)">
+              <h4>Aucun héritage configuré</h4>
+              <p>Ce rôle n'a ni parent ni rôle enfant pour le moment.</p>
             </div>
           </div>
 
@@ -340,6 +379,14 @@
     <div class="form-group">
       <label>Description</label>
       <textarea pInputTextarea [(ngModel)]="roleForm.description" rows="3" placeholder="Description détaillée du rôle" class="full-width"></textarea>
+    </div>
+
+    <div class="form-group">
+      <label>Rôle parent</label>
+      <select [(ngModel)]="roleForm.parentRoleId" class="full-width parent-role-select" title="Rôle parent" aria-label="Rôle parent">
+        <option [ngValue]="null">Aucun héritage</option>
+        <option *ngFor="let role of getAvailableParentRoles()" [ngValue]="role.id">{{ role.name }}</option>
+      </select>
     </div>
     
     <div class="form-group">
@@ -379,6 +426,14 @@
     <div class="form-group">
       <label>Description</label>
       <textarea pInputTextarea [(ngModel)]="roleForm.description" rows="3" placeholder="Description détaillée du rôle" class="full-width"></textarea>
+    </div>
+
+    <div class="form-group">
+      <label>Rôle parent</label>
+      <select [(ngModel)]="roleForm.parentRoleId" class="full-width parent-role-select" title="Rôle parent" aria-label="Rôle parent">
+        <option [ngValue]="null">Aucun héritage</option>
+        <option *ngFor="let role of getAvailableParentRoles()" [ngValue]="role.id">{{ role.name }}</option>
+      </select>
     </div>
     
     <div class="form-row">

@@ -15,9 +15,10 @@ public sealed partial class StaffStore
     private readonly string _connectionString;
     private readonly IPasswordHasher<StaffUser> _passwordHasher;
 
-    public StaffStore(string connectionString)
+    public StaffStore(IConfiguration configuration)
     {
-        _connectionString = connectionString;
+        _connectionString = configuration.GetConnectionString("ClinisysDb")
+            ?? throw new InvalidOperationException("Connection string 'ClinisysDb' is missing.");
         _passwordHasher = new PasswordHasher<StaffUser>();
     }
 
@@ -57,7 +58,7 @@ SELECT
     u.actif,
     u.equipe_id,
     u.service_id,
-    u.pole_id,
+    COALESCE(u.pole_id, s.pole_id) AS pole_id,
     u.created_at,
     u.updated_at,
     s.nom AS service_nom,
@@ -91,13 +92,13 @@ SELECT
     u.profile_json
 FROM staff_users u
 LEFT JOIN services s ON s.id = u.service_id
-LEFT JOIN poles p ON p.id = u.pole_id
+LEFT JOIN poles p ON p.id = COALESCE(u.pole_id, s.pole_id)
 LEFT JOIN equipes e ON e.id = u.equipe_id
 WHERE 1=1";
 
         var conditions = new List<string>();
         if (serviceId.HasValue) conditions.Add("u.service_id = @serviceId");
-        if (poleId.HasValue) conditions.Add("u.pole_id = @poleId");
+        if (poleId.HasValue) conditions.Add("COALESCE(u.pole_id, s.pole_id) = @poleId");
         if (equipeId.HasValue) conditions.Add("u.equipe_id = @equipeId");
         if (!string.IsNullOrWhiteSpace(userId) && int.TryParse(userId, out var uid)) conditions.Add("u.id = @userId");
 
@@ -140,7 +141,7 @@ SELECT
     u.actif,
     u.equipe_id,
     u.service_id,
-    u.pole_id,
+    COALESCE(u.pole_id, s.pole_id) AS pole_id,
     u.created_at,
     u.updated_at,
     s.nom AS service_nom,
@@ -174,7 +175,7 @@ SELECT
     u.profile_json
 FROM staff_users u
 LEFT JOIN services s ON s.id = u.service_id
-LEFT JOIN poles p ON p.id = u.pole_id
+LEFT JOIN poles p ON p.id = COALESCE(u.pole_id, s.pole_id)
 LEFT JOIN equipes e ON e.id = u.equipe_id
 WHERE u.id = @id
 LIMIT 1;";
@@ -297,6 +298,49 @@ WHERE id = @id;";
         return await GetByIdAsync(id);
     }
 
+    public async Task<object?> UpdatePhotoAsync(int id, string? photo)
+    {
+        await using var connection = new MySqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string existsSql = "SELECT COUNT(1) FROM staff_users WHERE id = @id;";
+        await using var existsCmd = new MySqlCommand(existsSql, connection);
+        existsCmd.Parameters.AddWithValue("@id", id);
+        var exists = Convert.ToInt32(await existsCmd.ExecuteScalarAsync()) > 0;
+        if (!exists)
+        {
+            return null;
+        }
+
+        const string selectSql = "SELECT profile_json FROM staff_users WHERE id = @id LIMIT 1;";
+        await using var selectCmd = new MySqlCommand(selectSql, connection);
+        selectCmd.Parameters.AddWithValue("@id", id);
+        var currentProfileJson = await selectCmd.ExecuteScalarAsync() as string;
+
+        var profileDict = ParseProfileJson(currentProfileJson);
+        profileDict["photo"] = string.IsNullOrWhiteSpace(photo) ? null : photo;
+
+        var updatedProfileJson = JsonSerializer.Serialize(profileDict);
+        const string updateSql = @"
+UPDATE staff_users
+SET profile_json = @profileJson,
+    updated_at = @updatedAt
+WHERE id = @id;";
+
+        await using var updateCmd = new MySqlCommand(updateSql, connection);
+        updateCmd.Parameters.AddWithValue("@profileJson", updatedProfileJson);
+        updateCmd.Parameters.AddWithValue("@updatedAt", DateTime.UtcNow);
+        updateCmd.Parameters.AddWithValue("@id", id);
+
+        var affected = await updateCmd.ExecuteNonQueryAsync();
+        if (affected == 0)
+        {
+            return null;
+        }
+
+        return await GetByIdAsync(id);
+    }
+
     public async Task<bool> DeleteAsync(int id)
     {
         await using var connection = new MySqlConnection(_connectionString);
@@ -405,8 +449,12 @@ WHERE matricule LIKE 'AUTO-%'
             ["createdAt"] = SafeGet(reader, "created_at"),
             ["updatedAt"] = SafeGet(reader, "updated_at"),
             ["service_nom"] = Str(reader, "service_nom"),
+            ["serviceNom"] = Str(reader, "service_nom"),
+            ["service"] = Str(reader, "service_nom") is string sn ? (object?)new Dictionary<string, object?> { ["nom"] = sn } : null,
             ["pole_nom"] = Str(reader, "pole_nom"),
+            ["poleNom"] = Str(reader, "pole_nom"),
             ["equipe_nom"] = Str(reader, "equipe_nom"),
+            ["equipeNom"] = Str(reader, "equipe_nom"),
             ["civilite"] = Str(reader, "civilite"),
             ["dateNaissance"] = SafeGet(reader, "date_naissance"),
             ["mobile"] = Str(reader, "mobile"),
@@ -431,6 +479,7 @@ WHERE matricule LIKE 'AUTO-%'
             ["rappelPlanning"] = Str(reader, "rappel_planning"),
             ["notifModifications"] = Bool(reader, "notif_modifications"),
             ["recevoirRapports"] = Bool(reader, "recevoir_rapports"),
+            ["photo"] = profileDict.TryGetValue("photo", out var photo) ? photo?.ToString() : null,
             ["fonction"] = profileDict.TryGetValue("fonction", out var f) ? f?.ToString() : Str(reader, "specialite")
         };
     }

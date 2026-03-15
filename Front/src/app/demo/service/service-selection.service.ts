@@ -12,6 +12,9 @@ export interface ServiceMedicalSimple {
     poleId?: number;
     statut?: string;
     favorite?: boolean;
+    staffCount?: number;
+    chef?: string;
+    occupation?: number;
 }
 
 @Injectable({

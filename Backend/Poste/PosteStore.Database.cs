@@ -195,6 +195,24 @@ public sealed partial class PosteStore
                 ConditionsSaisonnieres = ["toute_annee"],
                 ChevauchementAutorise = true,
                 Fractionnable = false
+            },
+            new PosteItem
+            {
+                Code = "REPOS",
+                Nom = "Congé / Repos",
+                Description = "Journée non travaillée assimilée à un congé ou un repos.",
+                Type = "repos",
+                HeureDebut = "00:00",
+                HeureFin = "00:00",
+                JourSuivant = false,
+                Duree = 0,
+                Couleur = "#e2e8f0",
+                Icone = "🛌",
+                Actif = true,
+                ConditionsSaisonnieres = ["toute_annee"],
+                ReglesAssociees = [],
+                ChevauchementAutorise = false,
+                Fractionnable = false
             }
         };
 

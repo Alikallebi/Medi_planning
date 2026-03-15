@@ -9,6 +9,7 @@ export type RoleNormalized =
     | 'chef-pole'
     | 'chef-service'
     | 'validateur-rh'
+    | 'planificateur-rh'
     | 'planificateur-urgence'
     | 'superviseur-internes'
     | 'staff';
@@ -98,7 +99,17 @@ export const ROLE_PERMISSIONS_MAP: Record<RoleNormalized, Partial<UserPermission
         canViewAdmin: false,
         canViewAudit: false,
         canValidateFinal: false,
-        canCreatePlanning: true,
+        canCreatePlanning: false,
+        canComment: true,
+        canAttachFiles: true
+    },
+    'planificateur-rh': {
+        canValidate: true,
+        canConfigure: false,
+        canViewAdmin: true,
+        canViewAudit: true,
+        canValidateFinal: false,
+        canCreatePlanning: false,
         canComment: true,
         canAttachFiles: true
     },
@@ -145,21 +156,32 @@ export function normalizeRole(role: string): RoleNormalized {
         'ADMIN-GTA': 'admin-gta',
         'admin-gta': 'admin-gta',
         'Admin GTA': 'admin-gta',
+        ADMIN: 'admin-gta',
 
         CHEF_DE_POLE: 'chef-pole',
         'CHEF-DE-POLE': 'chef-pole',
         'chef-pole': 'chef-pole',
         'Chef de Pôle': 'chef-pole',
+        CHEF_POLE: 'chef-pole',
+        'CHEF-POLE': 'chef-pole',
+        'CHEF DE POLE': 'chef-pole',
 
         CHEF_DE_SERVICE: 'chef-service',
         'CHEF-DE-SERVICE': 'chef-service',
         'chef-service': 'chef-service',
         'Chef de Service': 'chef-service',
+        CHEF: 'chef-service',
 
         VALIDATEUR_RH: 'validateur-rh',
         'VALIDATEUR-RH': 'validateur-rh',
         'validateur-rh': 'validateur-rh',
         'Validateur RH': 'validateur-rh',
+
+        PLANIFICATEUR_RH: 'planificateur-rh',
+        'PLANIFICATEUR-RH': 'planificateur-rh',
+        'planificateur-rh': 'planificateur-rh',
+        'planificateur rh': 'planificateur-rh',
+        'Planificateur RH': 'planificateur-rh',
 
         PLANIFICATEUR_URGENCE: 'planificateur-urgence',
         'planificateur-urgence': 'planificateur-urgence',
@@ -169,6 +191,9 @@ export function normalizeRole(role: string): RoleNormalized {
         'superviseur-internes': 'superviseur-internes',
         'Superviseur internes': 'superviseur-internes',
 
+        PRATICIEN: 'staff',
+        INFIRMIER: 'staff',
+        CADRE: 'staff',
         STAFF: 'staff',
         staff: 'staff',
         Staff: 'staff'
@@ -183,7 +208,7 @@ export function createUserContext(rawData: any): UserContext {
     const nomComplet = `${rawData.prenom || ''} ${rawData.nom || ''}`.trim() || rawData.username || 'Utilisateur';
 
     return {
-        id: rawData.id,
+        id: rawData.id ?? rawData.userId,
         nom: rawData.nom || '',
         prenom: rawData.prenom || '',
         nomComplet,

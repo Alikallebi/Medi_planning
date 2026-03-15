@@ -9,7 +9,9 @@ public sealed partial class PlanningStore
         string serviceName,
         DateTime weekStart,
         DateTime? weekEnd,
-        string comment)
+        string comment,
+        string? author = null,
+        int? assignmentsCountOverride = null)
     {
         var normalizedServiceName = string.IsNullOrWhiteSpace(serviceName) ? serviceId : serviceName;
         var (start, end) = NormalizePeriod(weekStart, weekEnd);
@@ -21,25 +23,59 @@ public sealed partial class PlanningStore
         var weekId = await EnsureWeekAsync(connection, serviceId, normalizedServiceName, start, end, tx);
         var assignments = await GetAssignmentsAsync(connection, weekId, tx);
 
-        var assignmentsJson = System.Text.Json.JsonSerializer.Serialize(assignments, new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = false,
-            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
-        });
+        const string countSql = @"
+SELECT COUNT(*)
+FROM planning_versions
+WHERE service_id = @serviceId
+  AND period_start = @start
+  AND period_end = @end;";
+
+        await using var countCmd = new MySqlCommand(countSql, connection, tx);
+        countCmd.Parameters.AddWithValue("@serviceId", serviceId);
+        countCmd.Parameters.AddWithValue("@start", start);
+        countCmd.Parameters.AddWithValue("@end", end);
+        var existingCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync() ?? 0);
 
         var versionId = Guid.NewGuid().ToString();
-        var fileName = $"planning-{serviceId}-{start:yyyyMMdd}-v{versionId[..8]}.json";
+        var versionLabel = $"V{existingCount + 1:00}";
+        var effectiveAuthor = string.IsNullOrWhiteSpace(author) ? "Gestionnaire" : author;
+        var assignmentsCount = assignmentsCountOverride ?? assignments.Count;
+        var fileName = $"planning-{serviceId}-{start:yyyyMMdd}-{versionLabel.ToLowerInvariant()}.json";
 
         const string insertSql = @"
-INSERT INTO planning_versions (version_id, planning_week_id, version_data, comment, file_name, created_at)
-VALUES (@versionId, @weekId, @data, @comment, @fileName, @createdAt);";
+INSERT INTO planning_versions (
+    version_id,
+    service_id,
+    service_name,
+    period_start,
+    period_end,
+    version_label,
+    author_name,
+    assignments_count,
+    version_comment,
+    created_at)
+VALUES (
+    @versionId,
+    @serviceId,
+    @serviceName,
+    @periodStart,
+    @periodEnd,
+    @versionLabel,
+    @authorName,
+    @assignmentsCount,
+    @versionComment,
+    @createdAt);";
 
         await using var cmd = new MySqlCommand(insertSql, connection, tx);
         cmd.Parameters.AddWithValue("@versionId", versionId);
-        cmd.Parameters.AddWithValue("@weekId", weekId);
-        cmd.Parameters.AddWithValue("@data", assignmentsJson);
-        cmd.Parameters.AddWithValue("@comment", comment ?? string.Empty);
-        cmd.Parameters.AddWithValue("@fileName", fileName);
+        cmd.Parameters.AddWithValue("@serviceId", serviceId);
+        cmd.Parameters.AddWithValue("@serviceName", normalizedServiceName);
+        cmd.Parameters.AddWithValue("@periodStart", start);
+        cmd.Parameters.AddWithValue("@periodEnd", end);
+        cmd.Parameters.AddWithValue("@versionLabel", versionLabel);
+        cmd.Parameters.AddWithValue("@authorName", effectiveAuthor);
+        cmd.Parameters.AddWithValue("@assignmentsCount", assignmentsCount);
+        cmd.Parameters.AddWithValue("@versionComment", comment ?? string.Empty);
         cmd.Parameters.AddWithValue("@createdAt", DateTime.UtcNow);
         await cmd.ExecuteNonQueryAsync();
 
@@ -54,7 +90,9 @@ VALUES (@versionId, @weekId, @data, @comment, @fileName, @createdAt);";
             request.ServiceName ?? request.ServiceId,
             request.WeekStart,
             request.WeekEnd,
-            request.Comment ?? string.Empty);
+            request.Comment ?? string.Empty,
+            request.Author,
+            request.AssignmentsCount <= 0 ? null : request.AssignmentsCount);
 
     public async Task<IReadOnlyList<PlanningVersion>> GetVersionsAsync(string serviceId, DateTime weekStart, DateTime? weekEnd = null)
     {
@@ -66,14 +104,18 @@ VALUES (@versionId, @weekId, @data, @comment, @fileName, @createdAt);";
         const string sql = @"
 SELECT
     pv.version_id,
-    pv.file_name,
-    pv.comment,
+        pv.service_id,
+        pv.period_start,
+        pv.period_end,
+        pv.version_label,
+        pv.author_name,
+        pv.assignments_count,
+        pv.version_comment,
     pv.created_at
 FROM planning_versions pv
-INNER JOIN planning_weeks pw ON pw.id = pv.planning_week_id
-WHERE pw.service_id = @serviceId
-  AND pw.week_start = @start
-  AND pw.week_end = @end
+WHERE pv.service_id = @serviceId
+    AND pv.period_start = @start
+    AND pv.period_end = @end
 ORDER BY pv.created_at DESC;";
 
         await using var cmd = new MySqlCommand(sql, connection);
@@ -86,11 +128,21 @@ ORDER BY pv.created_at DESC;";
 
         while (await reader.ReadAsync())
         {
+            var rowVersionId = reader.GetString("version_id");
+            var rowPeriodStart = reader.GetDateTime("period_start");
+            var rowVersionLabel = reader.GetString("version_label");
             versions.Add(new PlanningVersion
             {
-                VersionId = reader.GetString("version_id"),
-                FileName = reader.GetString("file_name"),
-                Comment = reader.IsDBNull(reader.GetOrdinal("comment")) ? string.Empty : reader.GetString("comment"),
+                Id = rowVersionId,
+                VersionId = rowVersionId,
+                ServiceId = reader.GetString("service_id"),
+                PeriodStart = rowPeriodStart,
+                PeriodEnd = reader.GetDateTime("period_end"),
+                VersionLabel = rowVersionLabel,
+                Author = reader.IsDBNull(reader.GetOrdinal("author_name")) ? "Gestionnaire" : reader.GetString("author_name"),
+                AssignmentsCount = reader.IsDBNull(reader.GetOrdinal("assignments_count")) ? 0 : reader.GetInt32("assignments_count"),
+                Comment = reader.IsDBNull(reader.GetOrdinal("version_comment")) ? string.Empty : reader.GetString("version_comment"),
+                FileName = $"planning-{serviceId}-{rowPeriodStart:yyyyMMdd}-{rowVersionLabel.ToLowerInvariant()}.json",
                 CreatedAt = reader.GetDateTime("created_at")
             });
         }
@@ -107,11 +159,10 @@ ORDER BY pv.created_at DESC;";
 
         const string sql = @"
 SELECT COUNT(*) as count
-FROM planning_versions pv
-INNER JOIN planning_weeks pw ON pw.id = pv.planning_week_id
-WHERE pw.service_id = @serviceId
-  AND pw.week_start = @start
-  AND pw.week_end = @end;";
+FROM planning_versions
+WHERE service_id = @serviceId
+    AND period_start = @start
+    AND period_end = @end;";
 
         await using var cmd = new MySqlCommand(sql, connection);
         cmd.Parameters.AddWithValue("@serviceId", serviceId);

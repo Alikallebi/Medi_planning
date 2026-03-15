@@ -14,8 +14,8 @@
     </div>
 
     <div class="header-actions">
-      <button pButton type="button" icon="pi pi-plus" label="Nouveau pôle" class="p-button-sm p-button-help" (click)="openPoleDialog()" title="Créer un nouveau pôle" aria-label="Créer un nouveau pôle"></button>
-      <button pButton type="button" icon="pi pi-plus" label="Nouveau service" class="p-button-sm p-button-success" (click)="openServiceDialog()" title="Créer un nouveau service" aria-label="Créer un nouveau service"></button>
+      <button pButton type="button" icon="pi pi-plus" label="Nouveau pôle" class="p-button-sm p-button-help" *ngIf="rbac.canEdit('referentiel.services')" (click)="openPoleDialog()" title="Créer un nouveau pôle" aria-label="Créer un nouveau pôle"></button>
+      <button pButton type="button" icon="pi pi-plus" label="Nouveau service" class="p-button-sm p-button-success" *ngIf="rbac.canEdit('referentiel.services')" (click)="openServiceDialog()" title="Créer un nouveau service" aria-label="Créer un nouveau service"></button>
       <button pButton type="button" icon="pi pi-eye" label="Vue" class="p-button-sm p-button-secondary" (click)="toggleView()" title="Changer la vue" aria-label="Changer la vue"></button>
       <button pButton type="button" icon="pi pi-upload" label="Importer" class="p-button-sm p-button-secondary" (click)="importStructure()" title="Importer la structure" aria-label="Importer la structure"></button>
       <button pButton type="button" icon="pi pi-download" label="Exporter" class="p-button-sm p-button-secondary" (click)="exportStructure()" title="Exporter la structure" aria-label="Exporter la structure"></button>
@@ -95,17 +95,17 @@
             </div>
             <div class="entity-actions">
               <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
-                      *ngIf="selectedPole" 
+                      *ngIf="selectedPole && rbac.canEdit('referentiel.services')" 
                       (click)="deletePole(selectedPole)" 
                       title="Supprimer le pôle" 
                       aria-label="Supprimer le pôle"></button>
               <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
-                      *ngIf="selectedService" 
+                      *ngIf="selectedService && rbac.canEdit('referentiel.services')" 
                       (click)="deleteService(selectedService)" 
                       title="Supprimer le service" 
                       aria-label="Supprimer le service"></button>
               <button pButton type="button" icon="pi pi-trash" class="p-button-danger p-button-sm p-button-outlined" 
-                      *ngIf="selectedEquipe" 
+                      *ngIf="selectedEquipe && rbac.canEdit('referentiel.services')" 
                       (click)="deleteEquipe(selectedEquipe)" 
                       title="Supprimer l'équipe" 
                       aria-label="Supprimer l'équipe"></button>

@@ -41,6 +41,7 @@ interface Planning {
   poste: string;
   heureDebut: string;
   heureFin: string;
+  type: 'shift' | 'conge' | 'repos';
 }
 
 interface HistoryEvent {
@@ -52,6 +53,14 @@ interface HistoryEvent {
   color: string;
   by?: string;
   details?: any;
+}
+
+interface CalendarCell {
+  date: Date;
+  day: number;
+  isCurrentMonth: boolean;
+  isToday: boolean;
+  plannings: Planning[];
 }
 
 interface User {
@@ -98,6 +107,8 @@ interface User {
   providers: [MessageService, DialogService]
 })
 export class UserDetailComponent implements OnInit {
+  private static readonly MAX_PROFILE_PHOTO_SIZE_BYTES = 5 * 1024 * 1024;
+
   user: User;
   roles: Role[] = [];
   affectations: Affectation[] = [];
@@ -118,6 +129,9 @@ export class UserDetailComponent implements OnInit {
   planningFilter: string = 'thisMonth';
   planningStatusFilter: string = 'all';
   historyTypeFilter: string = 'all';
+
+  // Planning state
+  currentPlanningMonth: Date = new Date();
 
   // Form data
   newAffectation: Affectation = {
@@ -224,6 +238,13 @@ export class UserDetailComponent implements OnInit {
     this.staffService.getUserById(numericId).subscribe({
       next: (staffUser) => {
         this.user = this.mapStaffUserToDetail(staffUser);
+        // If backend doesn't yet return photo (needs restart), use cached value
+        if (!this.user.photo) {
+          this.user.photo = this.getCachedPhoto(numericId);
+        } else {
+          // Backend returned photo: keep cache in sync
+          this.setCachedPhoto(numericId, this.user.photo);
+        }
         this.loadRoles(staffUser, numericId);
         this.loadAffectations(staffUser, numericId);
         this.loadPlannings(staffUser, numericId);
@@ -255,10 +276,15 @@ export class UserDetailComponent implements OnInit {
     const fullName = `${staffUser?.prenom ?? ''} ${staffUser?.nom ?? ''}`.trim();
     const parsedDateNaissance = this.parseLocalDate(staffUser?.dateNaissance);
     const parsedDateEmbauche = this.parseLocalDate(staffUser?.dateEmbauche);
+    const derniereConnexion = this.resolveDerniereConnexion(staffUser) ?? now;
+    const ancieneteMois = parsedDateEmbauche ? this.calculateAncienneteMois(parsedDateEmbauche) : 0;
+    const planningsAVenir = this.parseNumberSafe(
+      staffUser?.planningsAVenir ?? staffUser?.planningsCount ?? staffUser?.planningCount,
+      0
+    );
     const civilite = (staffUser?.civilite ?? '').toString().toUpperCase();
     const title = civilite === 'DR' ? 'Dr' : civilite === 'PR' ? 'Pr' : civilite === 'M' ? 'M.' : civilite === 'MME' ? 'Mme' : 'Dr';
-    const fallbackDateEmbauche = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
-    const effectiveDateEmbauche = parsedDateEmbauche ?? fallbackDateEmbauche;
+    const effectiveDateEmbauche = parsedDateEmbauche ?? now;
     const competences = Array.isArray(staffUser?.competences)
       ? staffUser.competences.filter((item: any) => !!item).map((item: any) => item.toString())
       : (staffUser?.specialite ? [staffUser.specialite] : []);
@@ -269,7 +295,7 @@ export class UserDetailComponent implements OnInit {
       nom: staffUser?.nom ?? 'N/A',
       prenom: staffUser?.prenom ?? 'N/A',
       specialite: staffUser?.specialite ?? 'Non renseignée',
-      photo: null,
+      photo: this.normalizePhotoValue(staffUser?.photo),
       email: staffUser?.email ?? 'non.renseigne@clinisysy.local',
       telephone: staffUser?.telephone ?? staffUser?.tel ?? 'Non renseigné',
       mobile: staffUser?.mobile ?? staffUser?.telephone ?? staffUser?.tel ?? 'Non renseigné',
@@ -293,11 +319,11 @@ export class UserDetailComponent implements OnInit {
       equipe: staffUser?.equipe?.nom ?? 'Équipe non affectée',
       statut: staffUser?.actif ? 'actif' : 'inactif',
       matricule: staffUser?.matricule ?? 'Non renseigné',
-      derniereConnexion: now,
-      planningsAVenir: 0,
+      derniereConnexion,
+      planningsAVenir,
       gardesAVenir: 0,
       congesRestants: 0,
-      ancieneteMois: this.calculateAncienneteMois(effectiveDateEmbauche)
+      ancieneteMois
     };
   }
 
@@ -424,16 +450,28 @@ export class UserDetailComponent implements OnInit {
 
     this.staffService.getUserPlanning(normalizedUserId).subscribe({
       next: (rows) => {
-        this.plannings = (rows ?? []).map((row: any) => ({
-          id: (row?.id ?? '').toString(),
-          date: row?.date ? new Date(row.date) : new Date(),
-          poste: row?.poste ?? row?.shiftType ?? 'Poste non défini',
-          heureDebut: row?.heureDebut ?? row?.startTime ?? '--:--',
-          heureFin: row?.heureFin ?? row?.endTime ?? '--:--'
-        }));
+        this.plannings = (rows ?? []).map((row: any) => {
+          const rawType = (row?.type ?? '').toString().toLowerCase();
+          const rawPoste = (row?.poste ?? row?.shiftType ?? '').toString().toLowerCase();
+          let type: 'shift' | 'conge' | 'repos' = 'shift';
+          if (rawType === 'conge' || rawPoste.includes('cong')) type = 'conge';
+          else if (rawType === 'repos' || rawPoste.includes('repos')) type = 'repos';
+          return {
+            id: (row?.id ?? '').toString(),
+            date: row?.date ? new Date(row.date) : new Date(),
+            poste: row?.poste ?? row?.shiftType ?? 'Poste non défini',
+            heureDebut: row?.heureDebut ?? row?.startTime ?? '--:--',
+            heureFin: row?.heureFin ?? row?.endTime ?? '--:--',
+            type
+          };
+        });
+
+        // Prefer real count from loaded planning rows to keep the right-column metric accurate.
+        this.user.planningsAVenir = this.computeUpcomingPlanningsCount(this.plannings);
       },
       error: () => {
         this.plannings = [];
+        this.user.planningsAVenir = 0;
       }
     });
   }
@@ -457,6 +495,11 @@ export class UserDetailComponent implements OnInit {
           by: event?.by,
           details: event?.details
         }));
+
+        const lastConnexionFromHistory = this.resolveDerniereConnexionFromHistory(this.history);
+        if (lastConnexionFromHistory) {
+          this.user.derniereConnexion = lastConnexionFromHistory;
+        }
       },
       error: () => {
         this.history = [];
@@ -506,6 +549,62 @@ export class UserDetailComponent implements OnInit {
 
   getPrimaryAffectation(): Affectation {
     return this.affectations.find(a => a.isPrimary) || this.affectations[0];
+  }
+
+  openProfilePhotoPicker(input: HTMLInputElement): void {
+    input.click();
+  }
+
+  async onProfilePhotoSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+
+    if (!file) {
+      return;
+    }
+
+    if (!file.type.startsWith('image/')) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Format non supporté',
+        detail: 'Veuillez sélectionner une image PNG, JPG ou WEBP.'
+      });
+      input.value = '';
+      return;
+    }
+
+    if (file.size > UserDetailComponent.MAX_PROFILE_PHOTO_SIZE_BYTES) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Image trop volumineuse',
+        detail: 'La taille maximale autorisée est de 2 Mo.'
+      });
+      input.value = '';
+      return;
+    }
+
+    try {
+      const photoDataUrl = await this.resizeImageToDataUrl(file);
+      const userId = Number(this.user?.id);
+      if (!Number.isFinite(userId) || userId <= 0) {
+        this.messageService.add({
+          severity: 'error',
+          summary: 'Utilisateur invalide',
+          detail: 'Impossible de sauvegarder la photo pour cet utilisateur.'
+        });
+        return;
+      }
+
+      this.persistPhotoWithLegacyUpdate(userId, photoDataUrl);
+    } catch {
+      this.messageService.add({
+        severity: 'error',
+        summary: 'Erreur de lecture',
+        detail: 'Impossible de lire le fichier image.'
+      });
+    } finally {
+      input.value = '';
+    }
   }
 
   // Actions
@@ -717,6 +816,173 @@ export class UserDetailComponent implements OnInit {
     }).format(new Date(date));
   }
 
+  private parseDateTime(value: any): Date | null {
+    if (!value) {
+      return null;
+    }
+
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return value;
+    }
+
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  private resizeImageToDataUrl(file: File, maxPx = 256, quality = 0.75): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error ?? new Error('File read error'));
+      reader.onload = () => {
+        const dataUrl = reader.result as string;
+        const img = new Image();
+        img.onerror = () => reject(new Error('Image decode error'));
+        img.onload = () => {
+          const scale = Math.min(1, maxPx / Math.max(img.width, img.height));
+          const w = Math.round(img.width * scale);
+          const h = Math.round(img.height * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Canvas not supported'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  private normalizePhotoValue(value: any): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    return trimmed;
+  }
+
+  private persistPhotoWithLegacyUpdate(userId: number, photoDataUrl: string): void {
+    this.staffService.getUserById(userId).subscribe({
+      next: (existingUser) => {
+        const payload = {
+          ...existingUser,
+          photo: photoDataUrl
+        };
+
+        this.staffService.update(userId, payload).subscribe({
+          next: (updatedUser) => {
+            const finalPhoto = this.normalizePhotoValue(updatedUser?.photo ?? photoDataUrl);
+            this.user.photo = finalPhoto;
+            // Cache locally so it survives page refresh even if backend
+            // hasn't been restarted and doesn't return photo yet.
+            this.setCachedPhoto(userId, finalPhoto ?? photoDataUrl);
+            this.messageService.add({
+              severity: 'success',
+              summary: 'Photo mise à jour',
+              detail: 'La photo de profil a été enregistrée.'
+            });
+          },
+          error: () => {
+            this.messageService.add({
+              severity: 'error',
+              summary: 'Échec de sauvegarde',
+              detail: 'Impossible d\'enregistrer la photo de profil.'
+            });
+          }
+        });
+      },
+      error: () => {
+        this.messageService.add({
+          severity: 'error',
+          summary: 'Échec de sauvegarde',
+          detail: 'Impossible d\'enregistrer la photo de profil.'
+        });
+      }
+    });
+  }
+
+  private getCachedPhoto(userId: number): string | null {
+    try {
+      return localStorage.getItem(`staff_photo_${userId}`) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private setCachedPhoto(userId: number, photoDataUrl: string | null): void {
+    try {
+      if (photoDataUrl) {
+        localStorage.setItem(`staff_photo_${userId}`, photoDataUrl);
+      } else {
+        localStorage.removeItem(`staff_photo_${userId}`);
+      }
+    } catch {
+      // localStorage may be unavailable (private mode, quota exceeded)
+    }
+  }
+
+  private parseNumberSafe(value: any, fallback: number): number {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  private resolveDerniereConnexion(staffUser: any): Date | null {
+    const candidates = [
+      staffUser?.derniereConnexion,
+      staffUser?.lastLogin,
+      staffUser?.lastLoginAt,
+      staffUser?.lastConnection,
+      staffUser?.dateDerniereConnexion
+    ];
+
+    for (const candidate of candidates) {
+      const parsed = this.parseDateTime(candidate);
+      if (parsed) {
+        return parsed;
+      }
+    }
+
+    return null;
+  }
+
+  private computeUpcomingPlanningsCount(plans: Planning[]): number {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    return plans.filter((plan) => {
+      const d = new Date(plan.date);
+      d.setHours(0, 0, 0, 0);
+      return d >= todayStart;
+    }).length;
+  }
+
+  private resolveDerniereConnexionFromHistory(events: HistoryEvent[]): Date | null {
+    const connexionEvents = events.filter((event) => {
+      const type = (event.type ?? '').toString().toLowerCase();
+      const title = (event.title ?? '').toString().toLowerCase();
+      return type.includes('connexion') || title.includes('connexion');
+    });
+
+    if (connexionEvents.length === 0) {
+      return null;
+    }
+
+    return connexionEvents
+      .map((event) => new Date(event.date))
+      .filter((date) => !Number.isNaN(date.getTime()))
+      .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+  }
+
   private parseLocalDate(value: any): Date | null {
     if (!value) {
       return null;
@@ -749,5 +1015,100 @@ export class UserDetailComponent implements OnInit {
     }
 
     return Math.max(0, months);
+  }
+
+  // ── Planning helpers ─────────────────────────────────────────────────────────────────────
+
+  get currentMonthLabel(): string {
+    return this.currentPlanningMonth.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  }
+
+  get filteredPlannings(): Planning[] {
+    return this.plannings.filter(p => {
+      const d = new Date(p.date);
+      return d.getFullYear() === this.currentPlanningMonth.getFullYear()
+        && d.getMonth() === this.currentPlanningMonth.getMonth();
+    }).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  }
+
+  prevMonth(): void {
+    const d = new Date(this.currentPlanningMonth);
+    d.setMonth(d.getMonth() - 1);
+    this.currentPlanningMonth = d;
+  }
+
+  nextMonth(): void {
+    const d = new Date(this.currentPlanningMonth);
+    d.setMonth(d.getMonth() + 1);
+    this.currentPlanningMonth = d;
+  }
+
+  getNightShiftsCount(): number {
+    return this.filteredPlannings.filter(p =>
+      p.type === 'shift' && (p.poste ?? '').toLowerCase().includes('nuit')
+    ).length;
+  }
+
+  getWeekendShiftsCount(): number {
+    return this.filteredPlannings.filter(p => {
+      const dow = new Date(p.date).getDay();
+      return dow === 0 || dow === 6;
+    }).length;
+  }
+
+  getCongesCount(): number {
+    return this.filteredPlannings.filter(p => p.type === 'conge').length;
+  }
+
+  getReposCount(): number {
+    return this.filteredPlannings.filter(p => p.type === 'repos').length;
+  }
+
+  getShiftColor(plan: Planning): string {
+    if (plan.type === 'conge') return '#0891b2';
+    if (plan.type === 'repos') return '#6b7280';
+    const p = (plan.poste ?? '').toLowerCase();
+    if (p.includes('nuit')) return '#4f46e5';
+    if (p.includes('matin')) return '#059669';
+    if (p.includes('après-midi') || p.includes('apres-midi') || p.includes('après midi') || p.includes('apres midi')) return '#d97706';
+    if (p.includes('urgence')) return '#dc2626';
+    if (p.includes('garde')) return '#7c3aed';
+    return '#2563eb';
+  }
+
+  getShiftIcon(plan: Planning): string {
+    if (plan.type === 'conge') return 'pi-umbrella';
+    if (plan.type === 'repos') return 'pi-home';
+    const p = (plan.poste ?? '').toLowerCase();
+    if (p.includes('nuit')) return 'pi-moon';
+    if (p.includes('urgence')) return 'pi-exclamation-triangle';
+    return 'pi-clock';
+  }
+
+  isAllDay(plan: Planning): boolean {
+    return plan.type === 'conge' || plan.type === 'repos';
+  }
+
+  getShiftDuration(plan: Planning): string {
+    if (this.isAllDay(plan)) return 'Journée';
+    const [startH, startM] = (plan.heureDebut ?? '00:00').split(':').map(Number);
+    const [endH, endM] = (plan.heureFin ?? '00:00').split(':').map(Number);
+    let mins = (endH * 60 + endM) - (startH * 60 + startM);
+    if (mins <= 0) mins += 24 * 60;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h${m.toString().padStart(2, '0')}` : `${h}h`;
+  }
+
+  formatPlanningDayName(date: Date): string {
+    return new Date(date).toLocaleDateString('fr-FR', { weekday: 'short' });
+  }
+
+  formatPlanningDayNum(date: Date): string {
+    return new Date(date).toLocaleDateString('fr-FR', { day: 'numeric' });
+  }
+
+  formatPlanningMonth(date: Date): string {
+    return new Date(date).toLocaleDateString('fr-FR', { month: 'short' });
   }
 }

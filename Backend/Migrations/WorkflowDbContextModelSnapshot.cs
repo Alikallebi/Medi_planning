@@ -66,6 +66,102 @@ namespace Backend.Migrations
 
                     b.ToTable("Notifications");
                 });
+
+            modelBuilder.Entity("Backend.Workflow.WorkflowConfigDb", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ServiceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ServiceName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("SuperAdminFinalRequired")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("WorkflowConfigs");
+                });
+
+            modelBuilder.Entity("Backend.Workflow.WorkflowConfigEtapeDb", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("WorkflowConfigId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Ordre")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasDefaultValue("")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RoleValidateur")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ValidateurSpecifiqueId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("DelaiMaxHeures")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsFinalApproval")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkflowConfigId");
+
+                    b.ToTable("WorkflowConfigEtapes");
+                });
+
+            modelBuilder.Entity("Backend.Workflow.WorkflowConfigEtapeDb", b =>
+                {
+                    b.HasOne("Backend.Workflow.WorkflowConfigDb", "Config")
+                        .WithMany("Etapes")
+                        .HasForeignKey("WorkflowConfigId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Config");
+                });
+
+            modelBuilder.Entity("Backend.Workflow.WorkflowConfigDb", b =>
+                {
+                    b.Navigation("Etapes");
+                });
 #pragma warning restore 612, 618
         }
     }

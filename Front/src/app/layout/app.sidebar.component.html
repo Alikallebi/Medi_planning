@@ -5,6 +5,7 @@
         </button>
     </div>
 
+    <!-- Section Navigation principale -->
     <div class="sidebar-section">
         <span class="section-title" *ngIf="!isCollapsed">Navigation principale</span>
         <button type="button" class="nav-item" *ngFor="let item of mainNavigation" (click)="navigate(item)" [pTooltip]="isCollapsed ? item.label : ''" tooltipPosition="right" [attr.title]="item.label">
@@ -13,31 +14,30 @@
         </button>
     </div>
 
+    <!-- Section Gestion des données -->
     <div class="sidebar-section">
         <span class="section-title" *ngIf="!isCollapsed">Gestion des données</span>
-
-        <div class="group" *ngFor="let item of dataManagement">
-            <button
-                type="button"
-                class="nav-item group-parent"
-                (click)="item.children ? toggleGroup(item) : navigate(item)"
-                [pTooltip]="isCollapsed ? item.label : ''"
-                tooltipPosition="right"
-                [attr.title]="item.label">
+        <ng-container *ngFor="let item of dataManagement">
+            <!-- Titre de section -->
+            <div *ngIf="item.isTitle" class="category-title" [class.collapsed]="isCollapsed">
                 <i [class]="item.icon"></i>
                 <span *ngIf="!isCollapsed">{{ item.label }}</span>
-                <i *ngIf="item.children && !isCollapsed" class="pi pi-chevron-down chevron" [class.open]="item.open"></i>
-            </button>
-
-            <div class="submenu" *ngIf="item.children && item.open && !isCollapsed">
-                <button type="button" class="sub-item" *ngFor="let child of item.children" (click)="navigate(child)" [attr.title]="child.label">
-                    <i [class]="child.icon"></i>
-                    <span>{{ child.label }}</span>
-                </button>
             </div>
-        </div>
+            <!-- Item cliquable -->
+            <button
+                *ngIf="!item.isTitle"
+                type="button"
+                class="sub-item"
+                (click)="navigate(item)"
+                [pTooltip]="isCollapsed ? item.label : ''"
+                tooltipPosition="right">
+                <i [class]="item.icon"></i>
+                <span *ngIf="!isCollapsed">{{ item.label }}</span>
+            </button>
+        </ng-container>
     </div>
 
+    <!-- Section Outils -->
     <div class="sidebar-section">
         <span class="section-title" *ngIf="!isCollapsed">Outils</span>
         <button type="button" class="nav-item" *ngFor="let item of toolsNavigation" (click)="navigate(item)" [pTooltip]="isCollapsed ? item.label : ''" tooltipPosition="right" [attr.title]="item.label">
@@ -46,11 +46,10 @@
         </button>
     </div>
 
+    <!-- Footer -->
     <div class="sidebar-footer">
-        <button type="button" class="nav-item" *ngFor="let item of footerNavigation" (click)="navigate(item)" [pTooltip]="isCollapsed ? item.label : ''" tooltipPosition="right" [attr.title]="item.label">
-            <i [class]="item.icon"></i>
-            <span *ngIf="!isCollapsed">{{ item.label }}</span>
-        </button>
+       
+          
         <button
             type="button"
             class="nav-item logout-item"

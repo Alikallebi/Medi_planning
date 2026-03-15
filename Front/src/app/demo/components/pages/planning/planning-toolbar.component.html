@@ -14,25 +14,28 @@
             <option value="journaliere">Vue: Journalière</option>
             <option value="mensuelle">Vue: Mensuelle</option>
         </select>
-
-        <select class="select-control" title="Filtrer le planning" aria-label="Filtrer le planning" [ngModel]="currentFilter" (ngModelChange)="filterChanged.emit($event)">
-            <option value="all">Filtres: Tous</option>
-            <option value="medecin">Médecins uniquement</option>
-            <option value="infirmier">Infirmiers</option>
-            <option value="vacant">Postes vacants</option>
-        </select>
     </div>
 
     <div class="toolbar-right">
+        <!-- Export : tous les rôles -->
         <select class="select-control" title="Choisir le format d'export" aria-label="Choisir le format d'export" (ngModelChange)="exportPlanning.emit($event)" [ngModel]="'pdf'">
             <option value="pdf">Exporter PDF</option>
             <option value="excel">Exporter Excel</option>
             <option value="csv">Exporter CSV</option>
         </select>
 
-        <button type="button" class="validate-btn" [disabled]="loading" (click)="validatePlanning.emit()">
+        <!-- Valider : Chef de Pôle, Validateur RH, Admin -->
+        <button *ngIf="userCanValidate" type="button" class="validate-btn" [disabled]="loading" (click)="validatePlanning.emit()">
             <i class="pi pi-check"></i>
             Valider
+        </button>
+
+        <!-- Soumettre : Chef de Service, Admin -->
+        <button *ngIf="userCanSubmit" type="button" class="submit-btn"
+            [disabled]="!canSubmit"
+            [title]="canSubmit ? 'Soumettre ce planning pour validation' : 'Planning déjà soumis ou en cours de validation'"
+            (click)="submitForValidation.emit()">
+            {{ submitLabel }}
         </button>
     </div>
 </section>
